@@ -2,12 +2,18 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AdminGuard } from "./-admin-page";
 import { createServerFn } from "@tanstack/react-start";
 import { drizzle } from "drizzle-orm/d1";
-import { sql, eq, and, or, like, desc } from "drizzle-orm";
+import { sql, eq, and, or, like, desc, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { memories, organizations, orgQuotas, organizationMembers, users, accounts, userPlans, planEvents, systemSettings, auditLogs, apiTokens, memoryVersions, tokenUsages, webhookEvents, featureOverrides, vaults } from "~/db/schema";
 import { requireAdmin } from "~/server/session";
 import { updateSubscriptionSeats } from "~/server/billing";
 import { seedNewUserMemory } from "~/server/auth";
+import {
+  chunkedInSelect,
+  decodeKeysetCursor,
+  encodeKeysetCursor,
+  keysetDescPredicate,
+} from "~/server/d1Utils";
 import type { CloudflareEnv } from "~/types/cloudflare";
 
 type CFContext = { cloudflare: { env: CloudflareEnv; ctx: ExecutionContext } };
@@ -1122,6 +1128,7 @@ export type AuditLogEntry = {
 const AdminAuditLogSchema = z.object({
   limit:     z.number().int().min(1).max(500).default(100),
   offset:    z.number().int().min(0).default(0),
+  cursor:    z.string().max(256).optional(),
   userId:    z.string().uuid().optional(),
   action:    z.string().max(64).regex(/^[a-z_]+$/, "action must be lowercase snake_case").optional(),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "startDate must be YYYY-MM-DD").optional(),
@@ -1130,13 +1137,14 @@ const AdminAuditLogSchema = z.object({
 
 export const getAdminAuditLogs = createServerFn({ method: "POST" })
   .inputValidator((data) => AdminAuditLogSchema.parse(data))
-  .handler(async ({ data, context }): Promise<{ logs: AuditLogEntry[]; total: number }> => {
+  .handler(async ({ data, context }): Promise<{ logs: AuditLogEntry[]; total: number; nextCursor: string | null; hasMore: boolean }> => {
     const { env } = (context as unknown as CFContext).cloudflare;
     await requireAdmin(env);
     const db = drizzle(env.DB);
 
     const limit = Math.min(data.limit ?? 100, 500);
-    const offset = data.offset ?? 0;
+    const parsedCursor = decodeKeysetCursor(data.cursor);
+    const offset = parsedCursor ? 0 : (data.offset ?? 0);
 
     const conditions: any[] = [];
     if (data.action) conditions.push(eq(auditLogs.action, data.action));
@@ -1149,43 +1157,43 @@ export const getAdminAuditLogs = createServerFn({ method: "POST" })
       const ts = new Date(data.endDate + "T23:59:59Z").getTime();
       conditions.push(sql`${auditLogs.timestamp} <= ${ts}`);
     }
+    if (parsedCursor) {
+      conditions.push(keysetDescPredicate(auditLogs.timestamp, auditLogs.id, parsedCursor));
+    }
 
     const where = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const [rawLogs, countResult] = await Promise.all([
-      db.select().from(auditLogs).where(where).orderBy(desc(auditLogs.timestamp)).limit(limit).offset(offset).all(),
+    const rawQuery = db.select().from(auditLogs).where(where).orderBy(desc(auditLogs.timestamp), desc(auditLogs.id)).limit(limit + 1);
+    const [rawPage, countResult] = await Promise.all([
+      offset > 0 ? rawQuery.offset(offset).all() : rawQuery.all(),
       db.select({ count: sql<number>`count(*)` }).from(auditLogs).where(where).all(),
     ]);
 
-    // Batch-fetch users, tokens, orgs, memory snippets
+    const hasMore = rawPage.length > limit;
+    const rawLogs = hasMore ? rawPage.slice(0, limit) : rawPage;
+    const nextCursor = hasMore && rawLogs.length > 0
+      ? encodeKeysetCursor({ ts: rawLogs[rawLogs.length - 1].timestamp, id: rawLogs[rawLogs.length - 1].id })
+      : null;
+
+    // Batch-fetch users, tokens, orgs, memory snippets (chunked <= 90 bound params)
     const userIds = [...new Set(rawLogs.map((l) => l.userId).filter(Boolean))] as string[];
     const tokenIds = [...new Set(rawLogs.map((l) => l.tokenId).filter((t): t is string => !!t && t !== "session"))];
     const memoryIds = [...new Set(rawLogs.map((l) => l.memoryId).filter((m): m is string => !!m))];
     const orgIds = [...new Set(rawLogs.map((l) => l.orgId).filter((o): o is string => !!o))];
 
     const [userRows, tokenRows, versionRows, orgRows] = await Promise.all([
-      userIds.length > 0
-        ? db.select({ id: users.id, name: users.name, email: users.email }).from(users)
-            .where(sql`${users.id} IN (${sql.join(userIds.map((id) => sql`${id}`), sql`, `)})`)
-            .all()
-        : Promise.resolve([] as { id: string; name: string; email: string }[]),
-      tokenIds.length > 0
-        ? db.select({ id: apiTokens.id, name: apiTokens.name }).from(apiTokens)
-            .where(sql`${apiTokens.id} IN (${sql.join(tokenIds.map((id) => sql`${id}`), sql`, `)})`)
-            .all()
-        : Promise.resolve([] as { id: string; name: string }[]),
-      memoryIds.length > 0
-        ? db.select({ memoryId: memoryVersions.memoryId, fact: memoryVersions.fact })
-            .from(memoryVersions)
-            .where(sql`${memoryVersions.memoryId} IN (${sql.join(memoryIds.map((id) => sql`${id}`), sql`, `)})`)
-            .orderBy(desc(memoryVersions.timestamp))
-            .all()
-        : Promise.resolve([] as { memoryId: string; fact: string }[]),
-      orgIds.length > 0
-        ? db.select({ id: organizations.id, name: organizations.name }).from(organizations)
-            .where(sql`${organizations.id} IN (${sql.join(orgIds.map((id) => sql`${id}`), sql`, `)})`)
-            .all()
-        : Promise.resolve([] as { id: string; name: string }[]),
+      chunkedInSelect(userIds, (chunk) =>
+        db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(inArray(users.id, chunk)).all(),
+      ),
+      chunkedInSelect(tokenIds, (chunk) =>
+        db.select({ id: apiTokens.id, name: apiTokens.name }).from(apiTokens).where(inArray(apiTokens.id, chunk)).all(),
+      ),
+      chunkedInSelect(memoryIds, (chunk) =>
+        db.select({ memoryId: memoryVersions.memoryId, fact: memoryVersions.fact }).from(memoryVersions).where(inArray(memoryVersions.memoryId, chunk)).orderBy(desc(memoryVersions.timestamp)).all(),
+      ),
+      chunkedInSelect(orgIds, (chunk) =>
+        db.select({ id: organizations.id, name: organizations.name }).from(organizations).where(inArray(organizations.id, chunk)).all(),
+      ),
     ]);
 
     const userMap = new Map(userRows.map((u) => [u.id, u]));
@@ -1237,7 +1245,7 @@ export const getAdminAuditLogs = createServerFn({ method: "POST" })
       };
     });
 
-    return { logs, total: countResult[0]?.count ?? 0 };
+    return { logs, total: countResult[0]?.count ?? 0, nextCursor, hasMore };
   });
 
 type WebhookEventRow = {

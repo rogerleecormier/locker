@@ -3,6 +3,11 @@ import { z } from "zod";
 import { drizzle } from "drizzle-orm/d1";
 import { desc, eq, sql, and, isNull, inArray, notInArray } from "drizzle-orm";
 import {
+  decodeKeysetCursor,
+  encodeKeysetCursor,
+  keysetDescPredicate,
+} from "~/server/d1Utils";
+import {
   memories,
   memoryChunks,
   apiTokens,
@@ -673,6 +678,7 @@ const GetArchivedMemoriesSchema = z.object({
   projectKey: zProjectKeyFn,
   limit: z.number().int().min(1).max(200).default(50),
   offset: z.number().int().min(0).default(0),
+  cursor: z.string().max(256).optional(),
 }).strict();
 
 export const getArchivedMemories = createServerFn({ method: "POST" })
@@ -687,21 +693,31 @@ export const getArchivedMemories = createServerFn({ method: "POST" })
     }
 
     const projectKey = data.projectKey || null;
+    const parsedCursor = decodeKeysetCursor(data.cursor);
+    const offset = parsedCursor ? 0 : (data.offset ?? 0);
     const conditions = [eq(memories.isActive, false), eq(memories.userId, user.id)];
     if (projectKey) {
       conditions.push(eq(memories.projectKey, projectKey));
     } else {
       conditions.push(sql`(${memories.projectKey} IS NULL OR ${memories.projectKey} = '')`);
     }
+    if (parsedCursor) {
+      conditions.push(keysetDescPredicate(memories.timestamp, memories.id, parsedCursor));
+    }
 
-    const rows = await db
+    const baseQuery = db
       .select()
       .from(memories)
       .where(and(...conditions))
-      .orderBy(desc(memories.timestamp))
-      .limit(data.limit)
-      .offset(data.offset)
-      .all();
+      .orderBy(desc(memories.timestamp), desc(memories.id))
+      .limit(data.limit + 1);
+
+    const rawRows = offset > 0 ? await baseQuery.offset(offset).all() : await baseQuery.all();
+    const hasMore = rawRows.length > data.limit;
+    const rows = hasMore ? rawRows.slice(0, data.limit) : rawRows;
+    const nextCursor = hasMore && rows.length > 0
+      ? encodeKeysetCursor({ ts: rows[rows.length - 1].timestamp, id: rows[rows.length - 1].id })
+      : null;
 
     const total = await db
       .select({ count: sql<number>`count(*)` })
@@ -713,7 +729,9 @@ export const getArchivedMemories = createServerFn({ method: "POST" })
       archived: rows,
       total: total[0]?.count ?? 0,
       limit: data.limit,
-      offset: data.offset,
+      offset,
+      nextCursor,
+      hasMore,
     };
   });
 

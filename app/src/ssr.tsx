@@ -8,7 +8,8 @@ import { runSetup } from "./server/setup";
 import { handleMemoryVersionCleanup } from "./scheduled/cleanup-versions";
 import type { CloudflareEnv, ArchiveMessage } from "./types/cloudflare";
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, type SQL } from "drizzle-orm";
+import { D1_EXPORT_BATCH_SIZE, keysetAscIdPredicate } from "./server/d1Utils";
 import { memories, auditLogs, organizationMembers, systemSettings, jitAccessRequests } from "./db/schema";
 import { hashToken } from "./server/crypto";
 import { archiveContradictingMemories } from "./server/memoryFunctions";
@@ -581,12 +582,26 @@ async function handleExportRequest(request: Request, env: CloudflareEnv): Promis
 
     const db = drizzle(env.DB);
 
-    // Fetch and decrypt memories
-    const userMemories = await db
-      .select()
-      .from(memories)
-      .where(eq(memories.userId, session.user.id))
-      .all();
+    // Fetch and decrypt memories using keyset pagination (WHERE id > ? ORDER BY id LIMIT 500)
+    // to stay safely under Cloudflare D1's 50 MB query result cap.
+    const userMemories: Array<typeof memories.$inferSelect> = [];
+    let memAfterId: string | null = null;
+    while (true) {
+      const memConds: SQL | undefined = memAfterId
+        ? and(eq(memories.userId, session.user.id), keysetAscIdPredicate(memories.id, memAfterId))
+        : eq(memories.userId, session.user.id);
+      const batch: Array<typeof memories.$inferSelect> = await db
+        .select()
+        .from(memories)
+        .where(memConds)
+        .orderBy(asc(memories.id))
+        .limit(D1_EXPORT_BATCH_SIZE)
+        .all();
+      if (batch.length === 0) break;
+      userMemories.push(...batch);
+      if (batch.length < D1_EXPORT_BATCH_SIZE) break;
+      memAfterId = batch[batch.length - 1].id;
+    }
 
     const decrypted = await Promise.all(
       userMemories.map(async (r) => {
@@ -619,12 +634,25 @@ async function handleExportRequest(request: Request, env: CloudflareEnv): Promis
       })
     );
 
-    // Fetch audit logs
-    const userAuditLogs = await db
-      .select()
-      .from(auditLogs)
-      .where(eq(auditLogs.userId, session.user.id))
-      .all();
+    // Fetch audit logs using keyset pagination (WHERE id > ? ORDER BY id LIMIT 500)
+    const userAuditLogs: Array<typeof auditLogs.$inferSelect> = [];
+    let auditAfterId: string | null = null;
+    while (true) {
+      const auditConds: SQL | undefined = auditAfterId
+        ? and(eq(auditLogs.userId, session.user.id), keysetAscIdPredicate(auditLogs.id, auditAfterId))
+        : eq(auditLogs.userId, session.user.id);
+      const batch: Array<typeof auditLogs.$inferSelect> = await db
+        .select()
+        .from(auditLogs)
+        .where(auditConds)
+        .orderBy(asc(auditLogs.id))
+        .limit(D1_EXPORT_BATCH_SIZE)
+        .all();
+      if (batch.length === 0) break;
+      userAuditLogs.push(...batch);
+      if (batch.length < D1_EXPORT_BATCH_SIZE) break;
+      auditAfterId = batch[batch.length - 1].id;
+    }
 
     // Log the export action
     const orgRows = await db

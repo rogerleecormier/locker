@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { drizzle } from "drizzle-orm/d1";
-import { desc, eq, sql, and, gte, lte, like, or } from "drizzle-orm";
+import { desc, eq, sql, and, gte, lte, like, or, inArray } from "drizzle-orm";
 import {
   memories,
   memoryChunks,
@@ -20,6 +20,13 @@ import { isEncrypted, getOrCreateVaultKey, decryptEphemeral, type EphemeralPlain
 import { expandByEntityIds } from "~/server/graphRag";
 import { requireSession } from "~/server/session";
 import { verifyVaultAccess, checkQuota, logTokenUsage, logAudit, estimateEmbeddingTokens, parseScope } from "~/server/enterprise";
+import {
+  chunkedInSelect,
+  decodeKeysetCursor,
+  encodeKeysetCursor,
+  keysetDescPredicate,
+  D1_EXPORT_BATCH_SIZE,
+} from "~/server/d1Utils";
 
 type CFContext = { cloudflare: { env: CloudflareEnv; ctx: ExecutionContext } };
 
@@ -525,6 +532,7 @@ function deriveToolName(userAgent: string | null): string | null {
 const AgentActivitySchema = z.object({
   limit: z.number().int().min(1).max(500).optional(),
   offset: z.number().int().min(0).optional(),
+  cursor: z.string().max(256).optional(),
   page: z.number().int().min(1).optional(),
   pageSize: z.number().int().min(1).max(200).optional(),
   action: z.string().max(64).optional(),
@@ -542,8 +550,9 @@ export const getAgentActivityLogs = createServerFn({ method: "POST" })
     const db = getDb(env);
 
     const pageSize = Math.min(data.pageSize ?? data.limit ?? 50, 200);
+    const parsedCursor = decodeKeysetCursor(data.cursor);
     const page = data.page ?? 1;
-    const offset = data.offset ?? (page - 1) * pageSize;
+    const offset = parsedCursor ? 0 : (data.offset ?? (page - 1) * pageSize);
 
     const conditions: ReturnType<typeof eq>[] = [eq(auditLogs.userId, user.id) as any];
     if (data.action) conditions.push(eq(auditLogs.action, data.action) as any);
@@ -552,24 +561,35 @@ export const getAgentActivityLogs = createServerFn({ method: "POST" })
     if (data.search) {
       conditions.push(or(like(auditLogs.action, `%${data.search}%`), like(auditLogs.metadata, `%${data.search}%`), like(auditLogs.userAgent, `%${data.search}%`)) as any);
     }
+    if (parsedCursor) {
+      conditions.push(keysetDescPredicate(auditLogs.timestamp, auditLogs.id, parsedCursor) as any);
+    }
 
     const whereClause = and(...conditions);
-    const [rows, countRows] = await Promise.all([
-      db.select().from(auditLogs).where(whereClause).orderBy(desc(auditLogs.timestamp)).limit(pageSize).offset(offset).all(),
+    const [rawRows, countRows] = await Promise.all([
+      offset > 0
+        ? db.select().from(auditLogs).where(whereClause).orderBy(desc(auditLogs.timestamp), desc(auditLogs.id)).limit(pageSize + 1).offset(offset).all()
+        : db.select().from(auditLogs).where(whereClause).orderBy(desc(auditLogs.timestamp), desc(auditLogs.id)).limit(pageSize + 1).all(),
       db.select({ count: sql<number>`count(*)` }).from(auditLogs).where(whereClause).all(),
     ]);
+
+    const hasMore = rawRows.length > pageSize;
+    const rows = hasMore ? rawRows.slice(0, pageSize) : rawRows;
+    const nextCursor = hasMore && rows.length > 0
+      ? encodeKeysetCursor({ ts: rows[rows.length - 1].timestamp, id: rows[rows.length - 1].id })
+      : null;
 
     const total = countRows[0]?.count ?? 0;
     const tokenIds = [...new Set(rows.map((r) => r.tokenId).filter((t): t is string => !!t && t !== "session"))];
     const memoryIds = [...new Set(rows.map((r) => r.memoryId).filter((m): m is string => !!m))];
 
     const [tokenRows, memoryRows] = await Promise.all([
-      tokenIds.length > 0
-        ? db.select({ id: apiTokens.id, name: apiTokens.name }).from(apiTokens).where(sql`${apiTokens.id} IN (${sql.join(tokenIds.map((id) => sql`${id}`), sql`, `)})`).all()
-        : Promise.resolve([] as { id: string; name: string }[]),
-      memoryIds.length > 0
-        ? db.select({ id: memories.id, fact: memories.fact, category: memories.category }).from(memories).where(sql`${memories.id} IN (${sql.join(memoryIds.map((id) => sql`${id}`), sql`, `)})`).all()
-        : Promise.resolve([] as { id: string; fact: string; category: string }[]),
+      chunkedInSelect(tokenIds, (chunk) =>
+        db.select({ id: apiTokens.id, name: apiTokens.name }).from(apiTokens).where(inArray(apiTokens.id, chunk)).all(),
+      ),
+      chunkedInSelect(memoryIds, (chunk) =>
+        db.select({ id: memories.id, fact: memories.fact, category: memories.category }).from(memories).where(inArray(memories.id, chunk)).all(),
+      ),
     ]);
 
     const tokenMap = new Map(tokenRows.map((t) => [t.id, t.name]));
@@ -686,15 +706,15 @@ async function enrichAuditLogs(
   const memoryIds = [...new Set(logs.map((l) => l.memoryId).filter((m): m is string => !!m))];
 
   const [userRows, tokenRows, versionRows] = await Promise.all([
-    userIds.length > 0
-      ? db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(sql`${users.id} IN (${sql.join(userIds.map((uid) => sql`${uid}`), sql`, `)})`).all()
-      : Promise.resolve([] as { id: string; name: string; email: string }[]),
-    tokenIds.length > 0
-      ? db.select({ id: apiTokens.id, name: apiTokens.name }).from(apiTokens).where(sql`${apiTokens.id} IN (${sql.join(tokenIds.map((tid) => sql`${tid}`), sql`, `)})`).all()
-      : Promise.resolve([] as { id: string; name: string }[]),
-    memoryIds.length > 0
-      ? db.select({ memoryId: memoryVersions.memoryId, fact: memoryVersions.fact }).from(memoryVersions).where(sql`${memoryVersions.memoryId} IN (${sql.join(memoryIds.map((mid) => sql`${mid}`), sql`, `)})`).orderBy(desc(memoryVersions.timestamp)).all()
-      : Promise.resolve([] as { memoryId: string; fact: string }[]),
+    chunkedInSelect(userIds, (chunk) =>
+      db.select({ id: users.id, name: users.name, email: users.email }).from(users).where(inArray(users.id, chunk)).all(),
+    ),
+    chunkedInSelect(tokenIds, (chunk) =>
+      db.select({ id: apiTokens.id, name: apiTokens.name }).from(apiTokens).where(inArray(apiTokens.id, chunk)).all(),
+    ),
+    chunkedInSelect(memoryIds, (chunk) =>
+      db.select({ memoryId: memoryVersions.memoryId, fact: memoryVersions.fact }).from(memoryVersions).where(inArray(memoryVersions.memoryId, chunk)).orderBy(desc(memoryVersions.timestamp)).all(),
+    ),
   ]);
 
   const userMap = new Map(userRows.map((u) => [u.id, u]));
@@ -761,6 +781,7 @@ const zDateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD"
 const AuditLogFilterSchema = z.object({
   limit:    z.number().int().min(1).max(200).optional(),
   offset:   z.number().int().min(0).optional(),
+  cursor:   z.string().max(256).optional(),
   memoryId: z.string().uuid().optional(),
   action:   z.string().max(64).regex(/^[a-z_]+$/, "action must be lowercase snake_case").optional(),
   userId:   z.string().uuid().optional(),
@@ -786,7 +807,8 @@ export const getOrgAuditLogs = createServerFn({ method: "POST" })
 
     const orgId = adminOrgIds[0];
     const limit = Math.min(data.limit ?? 50, 200);
-    const offset = data.offset ?? 0;
+    const parsedCursor = decodeKeysetCursor(data.cursor);
+    const offset = parsedCursor ? 0 : (data.offset ?? 0);
     const dateFrom = data.dateFrom ?? (data.startDate ? new Date(data.startDate + "T00:00:00Z").getTime() : undefined);
     const dateTo = data.dateTo ?? (data.endDate ? new Date(data.endDate + "T23:59:59Z").getTime() : undefined);
 
@@ -797,12 +819,20 @@ export const getOrgAuditLogs = createServerFn({ method: "POST" })
     if (dateFrom) conditions.push(sql`${auditLogs.timestamp} >= ${dateFrom}` as any);
     if (dateTo) conditions.push(sql`${auditLogs.timestamp} <= ${dateTo}` as any);
     if (data.search) conditions.push(or(like(auditLogs.action, `%${data.search}%`), like(auditLogs.metadata, `%${data.search}%`), like(auditLogs.userAgent, `%${data.search}%`)) as any);
+    if (parsedCursor) conditions.push(keysetDescPredicate(auditLogs.timestamp, auditLogs.id, parsedCursor) as any);
 
-    const rawLogs = await db.select().from(auditLogs).where(and(...conditions)).orderBy(desc(auditLogs.timestamp)).limit(limit).offset(offset).all();
+    const rawQuery = db.select().from(auditLogs).where(and(...conditions)).orderBy(desc(auditLogs.timestamp), desc(auditLogs.id)).limit(limit + 1);
+    const rawPage = offset > 0 ? await rawQuery.offset(offset).all() : await rawQuery.all();
+    const hasMore = rawPage.length > limit;
+    const rawLogs = hasMore ? rawPage.slice(0, limit) : rawPage;
+    const nextCursor = hasMore && rawLogs.length > 0
+      ? encodeKeysetCursor({ ts: rawLogs[rawLogs.length - 1].timestamp, id: rawLogs[rawLogs.length - 1].id })
+      : null;
+
     const countResult = await db.select({ count: sql<number>`count(*)` }).from(auditLogs).where(and(...conditions)).all();
     const enriched = await enrichAuditLogs(db, rawLogs as any);
 
-    return { logs: enriched, total: countResult[0]?.count ?? 0, limit, offset };
+    return { logs: enriched, total: countResult[0]?.count ?? 0, limit, offset, nextCursor, hasMore };
   });
 
 const ExportAuditCsvSchema = z.object({
@@ -823,11 +853,30 @@ export const exportAuditLogsCsv = createServerFn({ method: "POST" })
     if (!adminOrgEntry) throw new Response(JSON.stringify({ error: "Admin access required" }), { status: 403 });
     const orgId = adminOrgEntry.orgId;
 
-    const conditions: ReturnType<typeof eq>[] = [eq(auditLogs.orgId, orgId)];
-    if (data.action) conditions.push(eq(auditLogs.action, data.action));
-    if (data.userId) conditions.push(eq(auditLogs.userId, data.userId));
+    const baseConditions: ReturnType<typeof eq>[] = [eq(auditLogs.orgId, orgId)];
+    if (data.action) baseConditions.push(eq(auditLogs.action, data.action));
+    if (data.userId) baseConditions.push(eq(auditLogs.userId, data.userId));
 
-    const rawLogs = await db.select().from(auditLogs).where(and(...conditions)).orderBy(desc(auditLogs.timestamp)).limit(5000).all();
+    // Keyset-batched fetch (500 rows/query) to stay safely under D1's 50 MB result cap
+    const rawLogs: any[] = [];
+    let cursor: { ts: number; id: string } | null = null;
+    while (rawLogs.length < 5000) {
+      const batchConds: ReturnType<typeof eq>[] = cursor
+        ? [...baseConditions, keysetDescPredicate(auditLogs.timestamp, auditLogs.id, cursor) as any]
+        : baseConditions;
+      const batch: Array<typeof auditLogs.$inferSelect> = await db
+        .select()
+        .from(auditLogs)
+        .where(and(...batchConds))
+        .orderBy(desc(auditLogs.timestamp), desc(auditLogs.id))
+        .limit(D1_EXPORT_BATCH_SIZE)
+        .all();
+      if (batch.length === 0) break;
+      rawLogs.push(...batch);
+      if (batch.length < D1_EXPORT_BATCH_SIZE) break;
+      const last = batch[batch.length - 1];
+      cursor = { ts: last.timestamp, id: last.id };
+    }
     const enriched = await enrichAuditLogs(db, rawLogs as any);
 
     const headers = ["Timestamp", "Action", "User Name", "User Email", "User ID", "Token Name", "Token ID", "Memory Snippet", "Memory ID", "IP Address", "User Agent", "Metadata"];
@@ -847,6 +896,7 @@ export const exportAuditLogsCsv = createServerFn({ method: "POST" })
 const SiteAuditLogFilterSchema = z.object({
   limit:    z.number().int().min(1).max(200).optional(),
   offset:   z.number().int().min(0).optional(),
+  cursor:   z.string().max(256).optional(),
   action:   z.string().max(64).regex(/^[a-z_]+$/, "action must be lowercase snake_case").optional(),
   userId:   z.string().uuid().optional(),
   orgId:    z.string().uuid().optional(),
@@ -866,7 +916,8 @@ export const getSiteAuditLogs = createServerFn({ method: "POST" })
 
     const db = drizzle(env.DB);
     const limit = Math.min(data.limit ?? 50, 200);
-    const offset = data.offset ?? 0;
+    const parsedCursor = decodeKeysetCursor(data.cursor);
+    const offset = parsedCursor ? 0 : (data.offset ?? 0);
     const dateFrom = data.dateFrom ?? (data.startDate ? new Date(data.startDate + "T00:00:00Z").getTime() : undefined);
     const dateTo = data.dateTo ?? (data.endDate ? new Date(data.endDate + "T23:59:59Z").getTime() : undefined);
 
@@ -877,21 +928,30 @@ export const getSiteAuditLogs = createServerFn({ method: "POST" })
     if (dateFrom) conditions.push(sql`${auditLogs.timestamp} >= ${dateFrom}`);
     if (dateTo) conditions.push(sql`${auditLogs.timestamp} <= ${dateTo}`);
     if (data.search) conditions.push(or(like(auditLogs.action, `%${data.search}%`), like(auditLogs.metadata, `%${data.search}%`), like(auditLogs.userAgent, `%${data.search}%`)));
+    if (parsedCursor) conditions.push(keysetDescPredicate(auditLogs.timestamp, auditLogs.id, parsedCursor));
 
-    const rawLogs = await db.select().from(auditLogs).where(conditions.length > 0 ? and(...conditions) : undefined).orderBy(desc(auditLogs.timestamp)).limit(limit).offset(offset).all();
-    const countResult = await db.select({ count: sql<number>`count(*)` }).from(auditLogs).where(conditions.length > 0 ? and(...conditions) : undefined).all();
+    const where = conditions.length > 0 ? and(...conditions) : undefined;
+    const rawQuery = db.select().from(auditLogs).where(where).orderBy(desc(auditLogs.timestamp), desc(auditLogs.id)).limit(limit + 1);
+    const rawPage = offset > 0 ? await rawQuery.offset(offset).all() : await rawQuery.all();
+    const hasMore = rawPage.length > limit;
+    const rawLogs = hasMore ? rawPage.slice(0, limit) : rawPage;
+    const nextCursor = hasMore && rawLogs.length > 0
+      ? encodeKeysetCursor({ ts: rawLogs[rawLogs.length - 1].timestamp, id: rawLogs[rawLogs.length - 1].id })
+      : null;
+
+    const countResult = await db.select({ count: sql<number>`count(*)` }).from(auditLogs).where(where).all();
 
     const enriched = await enrichAuditLogs(db, rawLogs as any);
 
     const orgIds = [...new Set(rawLogs.map((l) => l.orgId).filter((o): o is string => !!o))];
-    const orgRows = orgIds.length > 0
-      ? await db.select({ id: organizations.id, name: organizations.name }).from(organizations).where(sql`${organizations.id} IN (${sql.join(orgIds.map((o) => sql`${o}`), sql`, `)})`).all()
-      : [];
+    const orgRows = await chunkedInSelect(orgIds, (chunk) =>
+      db.select({ id: organizations.id, name: organizations.name }).from(organizations).where(inArray(organizations.id, chunk)).all(),
+    );
     const orgNameMap = new Map(orgRows.map((o) => [o.id, o.name]));
 
     const logsWithOrg = (enriched as any[]).map((log) => ({ ...log, orgName: log.orgId ? (orgNameMap.get(log.orgId) ?? log.orgId) : null }));
 
-    return { logs: logsWithOrg, total: countResult[0]?.count ?? 0, limit, offset };
+    return { logs: logsWithOrg, total: countResult[0]?.count ?? 0, limit, offset, nextCursor, hasMore };
   });
 
 const ExportSiteAuditCsvSchema = z.object({
@@ -908,18 +968,36 @@ export const exportSiteAuditLogsCsv = createServerFn({ method: "POST" })
     await requireAdmin(env);
 
     const db = drizzle(env.DB);
-    const conditions: any[] = [];
-    if (data.orgId) conditions.push(eq(auditLogs.orgId, data.orgId));
-    if (data.action) conditions.push(eq(auditLogs.action, data.action));
-    if (data.userId) conditions.push(eq(auditLogs.userId, data.userId));
+    const baseConditions: any[] = [];
+    if (data.orgId) baseConditions.push(eq(auditLogs.orgId, data.orgId));
+    if (data.action) baseConditions.push(eq(auditLogs.action, data.action));
+    if (data.userId) baseConditions.push(eq(auditLogs.userId, data.userId));
 
-    const rawLogs = await db.select().from(auditLogs).where(conditions.length > 0 ? and(...conditions) : undefined).orderBy(desc(auditLogs.timestamp)).limit(5000).all();
+    const rawLogs: any[] = [];
+    let cursor: { ts: number; id: string } | null = null;
+    while (rawLogs.length < 5000) {
+      const batchConds: any[] = cursor
+        ? [...baseConditions, keysetDescPredicate(auditLogs.timestamp, auditLogs.id, cursor)]
+        : baseConditions;
+      const batch: Array<typeof auditLogs.$inferSelect> = await db
+        .select()
+        .from(auditLogs)
+        .where(batchConds.length > 0 ? and(...batchConds) : undefined)
+        .orderBy(desc(auditLogs.timestamp), desc(auditLogs.id))
+        .limit(D1_EXPORT_BATCH_SIZE)
+        .all();
+      if (batch.length === 0) break;
+      rawLogs.push(...batch);
+      if (batch.length < D1_EXPORT_BATCH_SIZE) break;
+      const last = batch[batch.length - 1];
+      cursor = { ts: last.timestamp, id: last.id };
+    }
     const enriched = await enrichAuditLogs(db, rawLogs as any);
 
     const orgIds = [...new Set(rawLogs.map((l) => l.orgId).filter((o): o is string => !!o))];
-    const orgRows = orgIds.length > 0
-      ? await db.select({ id: organizations.id, name: organizations.name }).from(organizations).where(sql`${organizations.id} IN (${sql.join(orgIds.map((o) => sql`${o}`), sql`, `)})`).all()
-      : [];
+    const orgRows = await chunkedInSelect(orgIds, (chunk) =>
+      db.select({ id: organizations.id, name: organizations.name }).from(organizations).where(inArray(organizations.id, chunk)).all(),
+    );
     const orgNameMap = new Map(orgRows.map((o) => [o.id, o.name]));
 
     const headers = ["Timestamp", "Action", "Org Name", "Org ID", "User Name", "User Email", "User ID", "Token Name", "Token ID", "Memory Snippet", "Memory ID", "IP Address", "User Agent", "Metadata"];
