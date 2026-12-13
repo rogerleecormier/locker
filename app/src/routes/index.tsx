@@ -1,9 +1,6 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { PLANS, SELF_SERVE_PLAN_ORDER } from "~/lib/plans";
-import { PlanCard } from "~/components/PaywallGate";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { LockerPadlock } from "~/components/LockerLogo";
-import { FadeIn, Counter } from "~/components/landing/LandingAnimations";
+import { FadeIn } from "~/components/landing/LandingAnimations";
 import { Section, SectionLabel, Step } from "~/components/landing/LandingPrimitives";
 import { HeroStackCreatorMockup, MemoryTemplatesMockup, ReviewQueueMockup, McpCallMockup, TokenMockup, EncryptionMockup } from "~/components/landing/LandingMockups";
 import { PlatformScroller } from "~/components/landing/PlatformScroller";
@@ -11,6 +8,25 @@ import { PlaygroundCard } from "~/components/landing/PlaygroundCard";
 import { FeatureFilter } from "~/components/landing/FeatureFilter";
 
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Locker — Governed AI Context & Client Isolation for Engineering Teams" },
+      {
+        name: "description",
+        content:
+          "Managed B2B SaaS control plane for governed AI engineering context: isolated Client Vaults, Cascade Rule Quarantine, Recommendation Queue, PR Policy Gatekeeper, and Merkle Audit Snapshots.",
+      },
+      {
+        property: "og:title",
+        content: "Locker — Governed AI Context & Client Isolation for Engineering Teams",
+      },
+      {
+        property: "og:description",
+        content:
+          "Enforce architectural standards across AI coding agents with 256-bit AES-GCM envelope encryption, 5 governed MCP tools, and Edge-Native Cloudflare Workers.",
+      },
+    ],
+  }),
   component: LandingPage,
 });
 
@@ -39,10 +55,6 @@ function CheckItem({ children }: { children: React.ReactNode }) {
 
 // ── Main landing page ─────────────────────────────────────────────────────────
 function LandingPage() {
-  const navigate = useNavigate();
-  const [heroVisible, setHeroVisible] = useState(false);
-  useEffect(() => { const t = setTimeout(() => setHeroVisible(true), 60); return () => clearTimeout(t); }, []);
-
   return (
     <div style={{ overflowX: "hidden" }}>
       <style>{`
@@ -56,31 +68,38 @@ function LandingPage() {
       <div className="relative text-center overflow-hidden px-6 pt-12 pb-16 md:pt-[100px] md:pb-20">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-[60%] w-[320px] h-[320px] md:w-[700px] md:h-[700px] rounded-full pointer-events-none" style={{ background: "radial-gradient(circle, rgba(168,85,247,0.12) 0%, transparent 70%)" }} />
 
-        <div style={{ position: "relative", maxWidth: 720, margin: "0 auto" }}>
+        <div style={{ position: "relative", maxWidth: 780, margin: "0 auto" }}>
           <div style={{ display: "flex", justifyContent: "center", marginBottom: 24 }}>
-            <div style={{ width: 64, height: 64, borderRadius: 18, background: "var(--accent-dim)", border: "1px solid rgba(168,85,247,0.35)", display: "flex", alignItems: "center", justifyContent: "center", animation: "float 4s ease-in-out infinite", opacity: heroVisible ? 1 : 0, transition: "opacity 0.6s ease" }}>
+            <div style={{ width: 64, height: 64, borderRadius: 18, background: "var(--accent-dim)", border: "1px solid rgba(168,85,247,0.35)", display: "flex", alignItems: "center", justifyContent: "center", animation: "float 4s ease-in-out infinite" }}>
               <LockerPadlock size={28} />
             </div>
           </div>
 
-          <div style={{ opacity: heroVisible ? 1 : 0, transform: heroVisible ? "none" : "translateY(24px)", transition: "opacity 0.7s ease 0.1s, transform 0.7s ease 0.1s" }}>
-            <h1 style={{ fontSize: "clamp(36px, 6vw, 60px)", fontWeight: 800, letterSpacing: "-0.04em", color: "var(--text)", lineHeight: 1.1, marginBottom: 20 }}>
-              The Context & Rule Engine for{" "}
-              <span style={{ color: "var(--accent)" }}>AI-Native Engineering</span>
+          <div>
+            <div style={{ display: "inline-block", fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--accent)", background: "var(--accent-dim)", border: "1px solid rgba(168,85,247,0.3)", borderRadius: 999, padding: "4px 12px", marginBottom: 18 }}>
+              B2B AI Governance &amp; Client Isolation Control Plane
+            </div>
+            <h1 style={{ fontSize: "clamp(34px, 5.5vw, 58px)", fontWeight: 800, letterSpacing: "-0.04em", color: "var(--text)", lineHeight: 1.1, marginBottom: 20 }}>
+              Governed AI Context &amp; Client Isolation for{" "}
+              <span style={{ color: "var(--accent)" }}>Engineering Teams</span>
             </h1>
-            <p style={{ fontSize: 18, color: "var(--text-muted)", lineHeight: 1.7, maxWidth: 640, margin: "0 auto 36px", fontWeight: 400 }}>
-              Standardize developer tribal knowledge, enforce architectural standards, and sync agent config files across your team. Run{" "}
-              <code style={{ fontFamily: "monospace", fontSize: 15, color: "var(--accent)" }}>npx locker-sync sync</code>{" "}
-              before opening your IDE — or wire it into your pre-commit hook.
+            <p style={{ fontSize: 17, color: "var(--text-muted)", lineHeight: 1.7, maxWidth: 680, margin: "0 auto 36px", fontWeight: 400 }}>
+              Enforce architectural standards across multi-client repositories with isolated{" "}
+              <strong style={{ color: "var(--text)" }}>Client Vaults</strong>,{" "}
+              <strong style={{ color: "var(--text)" }}>Cascade Rule Quarantine</strong>, a mandatory{" "}
+              <strong style={{ color: "var(--text)" }}>Recommendation Queue</strong>,{" "}
+              <strong style={{ color: "var(--text)" }}>PR Policy Gatekeeper</strong>, and{" "}
+              <strong style={{ color: "var(--text)" }}>Merkle Audit Snapshots</strong>. Sync scoped rules with{" "}
+              <code style={{ fontFamily: "monospace", fontSize: 15, color: "var(--accent)" }}>npx locker-sync sync</code>.
             </p>
 
             <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
-              <Link to="/memories" style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 28px", background: "var(--accent)", color: "#fff", fontWeight: 700, fontSize: 14, borderRadius: 10, textDecoration: "none", transition: "background 0.15s, transform 0.15s" }}
+              <Link to="/signup" style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 28px", background: "var(--accent)", color: "#fff", fontWeight: 700, fontSize: 14, borderRadius: 10, textDecoration: "none", transition: "background 0.15s, transform 0.15s" }}
                 onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "var(--accent-hover)"; (e.currentTarget as HTMLElement).style.transform = "translateY(-1px)"; }}
                 onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "var(--accent)"; (e.currentTarget as HTMLElement).style.transform = "none"; }}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 21V9"/></svg>
-                Launch Console
+                Start Free Sandbox
               </Link>
               <Link to="/docs" style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 24px", background: "transparent", color: "var(--text-muted)", fontWeight: 600, fontSize: 14, borderRadius: 10, border: "1px solid var(--border)", textDecoration: "none", transition: "border-color 0.15s, color 0.15s" }}
                 onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.borderColor = "var(--accent)"; (e.currentTarget as HTMLElement).style.color = "var(--text)"; }}
@@ -95,19 +114,19 @@ function LandingPage() {
 
       {/* ── STATS ── */}
       <div style={{ borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", background: "var(--surface)" }}>
-        <div className="grid grid-cols-2 md:grid-cols-4 mx-auto w-full px-6 py-8" style={{ maxWidth: "900px" }}>
+        <div className="grid grid-cols-2 md:grid-cols-4 mx-auto w-full px-6 py-8" style={{ maxWidth: "960px" }}>
           {[
-            { value: 15, suffix: "", label: "MCP Tools Exposed" },
-            { value: 256, suffix: "-bit", label: "AES-GCM Encryption" },
-            { value: 25, suffix: "+", label: "Compatible AI Clients" },
-            { value: 100, suffix: "%", label: "Edge-Native, Zero Servers" },
-          ].map(({ value, suffix, label }, i) => (
+            { value: "256-bit", label: "AES-GCM Envelope Encryption" },
+            { value: "5", label: "Governed MCP Tools" },
+            { value: "25+", label: "Compatible AI Clients" },
+            { value: "Edge-Native", label: "Cloudflare Workers" },
+          ].map(({ value, label }, i) => (
             <div
               key={label}
               className={`text-center px-4 py-4 border-[var(--border)] ${i < 3 ? "border-b-0 border-r md:border-r" : ""} ${i < 2 ? "border-b md:border-b-0" : ""}`}
             >
-              <div style={{ fontSize: 32, fontWeight: 800, color: "var(--accent)", letterSpacing: "-0.03em", lineHeight: 1 }}>
-                <Counter to={value} suffix={suffix} />
+              <div style={{ fontSize: "clamp(24px, 3vw, 32px)", fontWeight: 800, color: "var(--accent)", letterSpacing: "-0.03em", lineHeight: 1 }}>
+                {value}
               </div>
               <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6 }}>{label}</div>
             </div>
@@ -167,7 +186,7 @@ function LandingPage() {
               <FadeIn>
                 <SectionLabel>MCP Protocol</SectionLabel>
                 <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 16 }}>
-                  15 MCP tools over a single universal endpoint
+                  5 Governed MCP Tools over a single universal endpoint
                 </h2>
                 <p style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.8, marginBottom: 24 }}>
                   Connect any MCP-compatible client to your vault via one{" "}
@@ -301,16 +320,16 @@ function LandingPage() {
             </div>
             <div className="min-w-0">
               <FadeIn>
-                <SectionLabel>Governance & Reviews</SectionLabel>
+                <SectionLabel>Governance &amp; Isolation</SectionLabel>
                 <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 16 }}>
-                  Authoritative Org Vaults & Human Approval Queue
+                  Isolated Client Vaults, Cascade Quarantine &amp; Recommendation Queue
                 </h2>
                 <p style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.8, marginBottom: 24 }}>
-                  No agent can mutate or delete a memory without explicit human sign-off. Agent{" "}
+                  No agent can cross client boundaries or mutate a vault without human sign-off. Agent{" "}
                   <code style={{ fontFamily: "monospace", fontSize: 13, color: "var(--accent)" }}>update_memory</code>{" "}
                   and{" "}
                   <code style={{ fontFamily: "monospace", fontSize: 13, color: "var(--accent)" }}>delete_memory</code>{" "}
-                  calls are queued — the vault is left unchanged until you approve.
+                  calls enter the Recommendation Queue — while Cascade Rule Quarantine flags downstream dependencies and PR Policy Gatekeeper blocks drift before merge.
                 </p>
                 <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
                   <CheckItem>Color-coded review cards: red for deletions, blue for edits, amber for contradictions</CheckItem>
@@ -495,26 +514,133 @@ function LandingPage() {
       </div>
 
       {/* ── PLAN TIERS ── */}
-      <Section style={{ textAlign: "center" }}>
+      <Section id="pricing" style={{ textAlign: "center" }}>
         <FadeIn>
           <SectionLabel>Pricing</SectionLabel>
           <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 8 }}>
-            Plans for every team size
+            Transparent SaaS pricing for engineering teams
           </h2>
-          <p style={{ fontSize: 14, color: "var(--text-muted)", marginBottom: 48, maxWidth: 500, margin: "0 auto 48px" }}>
-            Start free with a personal encrypted vault. Upgrade for shared org vaults, team isolation, approval queues, audit logs, knowledge graph, and cross-workspace search.
+          <p style={{ fontSize: 14, color: "var(--text-muted)", marginBottom: 48, maxWidth: 560, margin: "0 auto 48px" }}>
+            Start with a $0 Sandbox vault. Upgrade for multi-client isolation, Cascade Rule Quarantine, Recommendation Queue, PR Policy Gatekeeper, and Merkle Audit Snapshots.
           </p>
         </FadeIn>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-10 text-left">
-          {SELF_SERVE_PLAN_ORDER.map((planId) => (
-            <FadeIn key={planId}>
-              <PlanCard
-                plan={PLANS[planId]}
-                isCurrentPlan={false}
-                isLoggedIn={false}
-                onSelect={() => planId === "free" ? navigate({ to: "/signup" }) : null}
-              />
-            </FadeIn>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-10 text-left">
+          {[
+            {
+              name: "Sandbox",
+              price: "$0",
+              cadence: "forever",
+              badge: "Evaluation",
+              desc: "Solo evaluation of governed MCP context and CLI rule syncing.",
+              features: [
+                "1 isolated vault (500 rules)",
+                "2,000 MCP recalls / month",
+                "AES-256-GCM envelope encryption",
+                "npx locker-sync CLI & 3 tokens",
+              ],
+              cta: "Start Free Sandbox",
+              to: "/signup" as const,
+              highlight: false,
+            },
+            {
+              name: "Team & Agency Core",
+              price: "$29",
+              cadence: "per seat / month",
+              badge: "Most Popular",
+              desc: "Multi-client isolation and human-in-the-loop governance for agencies & teams.",
+              features: [
+                "Isolated Client Vaults (up to 10 orgs)",
+                "Cascade Rule Quarantine & DLP",
+                "Recommendation Queue approvals",
+                "ABAC agent tokens & audit logs",
+              ],
+              cta: "Launch Team Core",
+              to: "/signup" as const,
+              highlight: true,
+            },
+            {
+              name: "Scale & Compliance",
+              price: "$59",
+              cadence: "per seat / month",
+              badge: "SOC 2 Ready",
+              desc: "Automated CI/CD policy enforcement and verifiable compliance proofs.",
+              features: [
+                "Everything in Team & Agency Core",
+                "PR Policy Gatekeeper (/api/cicd)",
+                "Merkle Audit Snapshots & proofs",
+                "GraphRAG + GitHub/Linear/Slack",
+              ],
+              cta: "Get Scale & Compliance",
+              to: "/signup" as const,
+              highlight: false,
+            },
+            {
+              name: "Enterprise BYOC",
+              price: "Custom",
+              cadence: "annual contract",
+              badge: "Dedicated",
+              desc: "Bring Your Own Cloud / Key with enforced enterprise SSO and SLAs.",
+              features: [
+                "Everything in Scale & Compliance",
+                "BYOK / BYOC deployment isolation",
+                "SAML 2.0 & OIDC enforced SSO",
+                "Custom retention & dedicated SLA",
+              ],
+              cta: "Contact Sales",
+              to: "/pricing" as const,
+              highlight: false,
+            },
+          ].map((tier) => (
+            <div
+              key={tier.name}
+              style={{
+                background: tier.highlight ? "linear-gradient(160deg, rgba(168,85,247,0.10) 0%, var(--surface) 100%)" : "var(--surface)",
+                border: tier.highlight ? "1px solid var(--accent)" : "1px solid var(--border)",
+                borderRadius: 14,
+                padding: "24px 20px",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "space-between",
+              }}
+            >
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                  <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>{tier.name}</span>
+                  <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", padding: "3px 8px", borderRadius: 999, background: tier.highlight ? "var(--accent)" : "var(--accent-dim)", color: tier.highlight ? "#fff" : "var(--accent)" }}>
+                    {tier.badge}
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginBottom: 10 }}>
+                  <span style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)" }}>{tier.price}</span>
+                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{tier.cadence}</span>
+                </div>
+                <p style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5, marginBottom: 18 }}>
+                  {tier.desc}
+                </p>
+                <ul style={{ listStyle: "none", padding: 0, margin: "0 0 24px 0", display: "flex", flexDirection: "column", gap: 8 }}>
+                  {tier.features.map((feat) => (
+                    <CheckItem key={feat}>{feat}</CheckItem>
+                  ))}
+                </ul>
+              </div>
+              <Link
+                to={tier.to}
+                style={{
+                  display: "block",
+                  textAlign: "center",
+                  padding: "10px 14px",
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  textDecoration: "none",
+                  background: tier.highlight ? "var(--accent)" : "transparent",
+                  color: tier.highlight ? "#fff" : "var(--text)",
+                  border: tier.highlight ? "1px solid var(--accent)" : "1px solid var(--border)",
+                }}
+              >
+                {tier.cta}
+              </Link>
+            </div>
           ))}
         </div>
         <FadeIn>
@@ -522,7 +648,7 @@ function LandingPage() {
             onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.borderColor = "var(--accent)"; (e.currentTarget as HTMLElement).style.color = "var(--text)"; }}
             onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.borderColor = "var(--border)"; (e.currentTarget as HTMLElement).style.color = "var(--text-muted)"; }}
           >
-            View full pricing & feature comparison →
+            View full pricing &amp; feature comparison →
           </Link>
         </FadeIn>
       </Section>
@@ -535,17 +661,17 @@ function LandingPage() {
               <LockerPadlock size={24} />
             </div>
             <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", marginBottom: 14 }}>
-              Deploy Secure Context Storage
+              Deploy Governed AI Context Control
             </h2>
             <p style={{ fontSize: 15, color: "var(--text-muted)", lineHeight: 1.7, marginBottom: 32 }}>
-              Set up your personal encrypted vault in seconds. Add an org when you're ready to share authoritative codebase standards, govern agent permissions, and accelerate engineering pipelines.
+              Provision isolated Client Vaults in seconds. Enforce Cascade Rule Quarantine, Recommendation Queue approvals, PR Policy Gatekeeper checks, and Merkle Audit Snapshots across your engineering org.
             </p>
             <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
-              <Link to="/memories" style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 28px", background: "var(--accent)", color: "#fff", fontWeight: 700, fontSize: 14, borderRadius: 10, textDecoration: "none", transition: "background 0.15s" }}
+              <Link to="/signup" style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 28px", background: "var(--accent)", color: "#fff", fontWeight: 700, fontSize: 14, borderRadius: 10, textDecoration: "none", transition: "background 0.15s" }}
                 onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.background = "var(--accent-hover)"; }}
                 onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "var(--accent)"; }}
               >
-                Launch Console
+                Start Free Sandbox
               </Link>
               <Link to="/docs" style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "12px 24px", background: "transparent", color: "var(--text-muted)", fontWeight: 600, fontSize: 14, borderRadius: 10, border: "1px solid var(--border)", textDecoration: "none", transition: "border-color 0.15s, color 0.15s" }}
                 onMouseEnter={(e) => { (e.currentTarget as HTMLElement).style.borderColor = "var(--accent)"; (e.currentTarget as HTMLElement).style.color = "var(--text)"; }}
@@ -573,7 +699,7 @@ function LandingPage() {
             </a>
           </div>
           <p style={{ margin: "8px 0 0 0" }}>
-            End-to-end encrypted context for AI. Built on Cloudflare Workers.
+            Governed AI context &amp; client isolation for engineering teams. Built on Cloudflare Workers.
           </p>
         </div>
       </footer>

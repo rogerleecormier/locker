@@ -37,8 +37,8 @@ const FAIL_RESPONSE = `HTTP 400
 const SETUP_STEPS = [
   { label: "Add vault rules", body: "In your Locker vault, add a rules-category memory tagged #banned_dependencies describing which packages or patterns are disallowed. Example: \"Use date-fns, moment is banned — 300 KB and unmaintained.\" Any rules or references memories tagged #architecture or #rules are also evaluated." },
   { label: "Create a scoped API token", body: "In Settings → API Tokens, generate a token with Recall permission only. Copy the lkr_ token — it is shown once. Optionally restrict it to a specific org or team scope." },
-  { label: "Add GitHub secrets", body: "In your repo's Settings → Secrets and variables → Actions, add LOCKER_PROJECT_TOKEN (the lkr_ key) and LOCKER_GATEKEEPER_URL (your Locker deployment URL, e.g. https://locker.example.com). Optionally add LOCKER_PROJECT_KEY as a variable if you use a scoped vault." },
-  { label: "Drop in the workflow file", body: "Copy github-action-template.yml from the repo root into .github/workflows/locker-gatekeeper.yml in your project. The workflow fires on pull_request events that touch package.json, lockfiles, or architecture docs." },
+  { label: "Add GitHub secrets", body: "In your repo's Settings → Secrets and variables → Actions, add LOCKER_PROJECT_TOKEN (the lkr_ key) and LOCKER_GATEKEEPER_URL (https://locker.rcormier.dev for Managed Cloud SaaS, or your BYOC deployment URL). Optionally add LOCKER_PROJECT_KEY as a variable if you use a scoped vault." },
+  { label: "Drop in the workflow file", body: "Copy templates/github/pr-policy-gatekeeper.yml from the Locker repository into .github/workflows/locker-gatekeeper.yml in your project. The workflow fires on pull_request events that touch package.json, lockfiles, or architecture docs." },
 ];
 
 const SECURITY_NOTES = [
@@ -144,7 +144,7 @@ export default function CicdGatekeeper(_props: SectionProps) {
       {/* GitHub Action workflow */}
       <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", marginBottom: 8 }}>GitHub Actions workflow</h3>
       <p style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.6, marginBottom: 12 }}>
-        A ready-to-use workflow template is included at <code style={{ fontFamily: "monospace", fontSize: 12 }}>github-action-template.yml</code> in the Locker repository root. Copy it to <code style={{ fontFamily: "monospace", fontSize: 12 }}>.github/workflows/locker-gatekeeper.yml</code> in your project. The workflow:
+        A ready-to-use workflow template is included at <code style={{ fontFamily: "monospace", fontSize: 12 }}>templates/github/pr-policy-gatekeeper.yml</code> in the Locker repository. Copy it to <code style={{ fontFamily: "monospace", fontSize: 12 }}>.github/workflows/locker-gatekeeper.yml</code> in your project. The workflow:
       </p>
       <ul style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.7, paddingLeft: 20, marginBottom: 28 }}>
         <li>Triggers on <code style={{ fontFamily: "monospace", fontSize: 12 }}>pull_request</code> events that touch <code style={{ fontFamily: "monospace", fontSize: 12 }}>package.json</code>, lockfiles, or <code style={{ fontFamily: "monospace", fontSize: 12 }}>*.arch.md</code> documents</li>

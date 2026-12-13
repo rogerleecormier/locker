@@ -1,90 +1,112 @@
 # Locker
 
-**AI-powered long-term memory vault and MCP server — running entirely on your own Cloudflare account.**
+**Governed AI Engineering Context & Policy Control Plane — Managed Cloud SaaS & FSL-1.1 BYOC.**
 
-Locker gives your AI assistants persistent, searchable memory. Connect Claude, ChatGPT, Gemini, Perplexity, or Grok to a shared vault of personal context, developer guidelines, project state, and background references — all stored in infrastructure you own.
+Locker is a centralized policy and context control plane for multi-client software agencies and SOC 2 engineering teams. It governs what AI coding assistants (Claude, Cursor, Antigravity, GitHub Copilot, Gemini, ChatGPT) can recall, what rules they must follow, and what pull requests are allowed to ship—backed by per-vault AES-256-GCM envelope encryption, DLP secret quarantine, and cryptographic auditability.
 
----
-
-## Features
-
-- **MCP Server** — Exposes `recall_context`, `commit_memory`, `update_memory`, `delete_memory`, and `sync_workspace_agent_configs` tools over JSON-RPC 2.0
-- **AI Bulk Ingest** — Paste raw conversation exports; Llama 3.3 70B extracts discrete facts and categorizes them automatically
-- **Semantic Search** — Cosine similarity ranking via Cloudflare Vectorize with deduplication across both ingest batches and existing vault entries
-- **Memory Lifecycle** — Versioning, staleness tracking, archival, soft/hard delete, and quarantine for suspicious entries
-- **Envelope Encryption** — Sensitive memories encrypted at rest with AES-256
-- **DLP Scanning** — Data loss prevention for secrets and PII
-- **Graph RAG** — Automatic knowledge graph extraction (nodes + edges) during memory ingest
-- **Multi-tenant Orgs** — Role-based access, JIT elevated access with approval queue, full audit logging
-- **2FA** — TOTP with backup codes
-- **API Token Scoping** — Per-tool permissions via bitmask
-- **Billing** — Stripe-backed plans with usage metering and feature gating
-- **CLI Tool** — `locker-sync` syncs agent config files (CLAUDE.md, .cursorrules, copilot-instructions.md, etc.) from vault to workspace
-- **Admin Panel** — DB vs vector count stats, orphan detection, and maintenance operations
-- **Self-hosted** — All data stays on your Cloudflare account; no third-party APIs for embeddings or inference
+- **Managed Cloud SaaS (Default):** [https://locker.rcormier.dev](https://locker.rcormier.dev)
+- **Security & Cryptography:** [SECURITY.md](SECURITY.md)
+- **PR Policy Gatekeeper Template:** [templates/github/pr-policy-gatekeeper.yml](templates/github/pr-policy-gatekeeper.yml)
 
 ---
 
-## Tech Stack
+## Quickstart: Managed Cloud SaaS (`https://locker.rcormier.dev`)
 
-| Layer | Technology |
-|---|---|
-| Language | TypeScript 6 |
-| Framework | React 19 + TanStack Start (SSR) |
-| Routing | TanStack Router (file-based) |
-| Styling | Tailwind CSS 4 + shadcn/ui |
-| Database | Cloudflare D1 (SQLite) |
-| ORM | Drizzle ORM |
-| Vector DB | Cloudflare Vectorize |
-| AI | Cloudflare Workers AI (`bge-m3` embeddings, Llama 3.3 70B inference) |
-| Auth | Better Auth |
-| Hosting | Cloudflare Pages + Workers |
-| Payments | Stripe |
-| Async | Cloudflare Queues |
-| Build | Vite |
-| Testing | Vitest + Testing Library |
+Get governed AI context and CI/CD policy enforcement running in under two minutes—no Cloudflare provisioning required.
 
----
+### 1. Create an Organization & Scoped API Token
 
-## Project Structure
+1. Sign in at **[https://locker.rcormier.dev](https://locker.rcormier.dev)** and create your organization (or client workspace).
+2. Navigate to **Settings → API Tokens** and generate a scoped `lkr_...` token pinned to your `org:<uuid>` or `team:<uuid>` scope.
 
-```
-locker/
-├── app/                    # Main web app + MCP server
-│   ├── src/
-│   │   ├── db/             # Drizzle schema
-│   │   ├── server/         # Auth, billing, crypto, memory CRUD, DLP, Graph RAG
-│   │   ├── routes/         # TanStack Router pages + API routes
-│   │   ├── components/     # React components (shadcn/ui)
-│   │   ├── lib/            # Shared utilities
-│   │   └── scheduled/      # Cron job handlers
-│   ├── drizzle/
-│   │   └── migrations/     # 35+ SQL migrations
-│   ├── wrangler.json       # Cloudflare Workers config
-│   └── vite.config.ts
-├── cli/                    # locker-sync CLI tool
-│   ├── bin/locker.mjs
-│   └── lib/
-└── package.json            # Monorepo workspace root
+### 2. Connect Your AI Coding Assistant (MCP)
+
+Add Locker's managed MCP endpoint to your AI client configuration (Claude, Cursor, Antigravity, ChatGPT):
+
+```json
+{
+  "mcpServers": {
+    "locker": {
+      "url": "https://locker.rcormier.dev/api/mcp",
+      "headers": {
+        "Authorization": "Bearer lkr_your_scoped_token"
+      }
+    }
+  }
+}
 ```
 
+### 3. Sync Workspace Rules (`locker-sync`)
+
+Pull authoritative vault rules directly into repo-native instruction files (`CLAUDE.md`, `.cursorrules`, `GEMINI.md`, `AGENTS.md`, `.github/copilot-instructions.md`, `.agents/rules/rules.md`):
+
+```bash
+npm install -D locker-sync
+npx locker-sync sync --format claude
+npx locker-sync sync --format cursor
+```
+
+`locker-sync` defaults to `https://locker.rcormier.dev` (override with `LOCKER_HOST` for Enterprise BYOC).
+
+### 4. Enforce Rules on Pull Requests
+
+Copy [templates/github/pr-policy-gatekeeper.yml](templates/github/pr-policy-gatekeeper.yml) into `.github/workflows/locker-gatekeeper.yml` in your repository and add two GitHub Actions secrets:
+
+- `LOCKER_PROJECT_TOKEN`: A Recall-scoped `lkr_...` token
+- `LOCKER_GATEKEEPER_URL`: `https://locker.rcormier.dev`
+- `LOCKER_PROJECT_KEY` *(optional variable)*: `org:<uuid>` or `team:<uuid>`
+
 ---
 
-## Prerequisites
+## 90-Second Walkthrough: The Closed-Loop Governance Workflow
+
+Locker closes the loop between engineering standards, AI agent memory, and CI/CD enforcement:
+
+```
+Rule Change ──▶ Cascade Quarantine ──▶ Recommendation Queue ──▶ PR Policy Gatekeeper
+```
+
+1. **Rule Change**  
+   An engineering lead updates an authoritative rule in the Locker vault—for example, tagging a rule `#banned_dependencies`: *"Use `date-fns`; `moment` is banned due to bundle size and maintenance status."*
+2. **Cascade Quarantine**  
+   Locker traverses `memory_dependencies` (`app/src/server/memory/cascade.ts`) to automatically invalidate and quarantine downstream dependent memories that reference the superseded pattern, preventing AI agents from recalling stale guidance.
+3. **Recommendation Queue**  
+   When AI agents propose updates or deletions during coding sessions, changes route into the human-in-the-loop **Recommendation Queue** (`memory_recommendations`) instead of silently overwriting team policy. Sensitive `#confidential` entries also require Just-in-Time (`jit_access_requests`) approval.
+4. **PR Policy Gatekeeper**  
+   When a developer or agent opens a pull request modifying `package.json`, lockfiles, or `*.arch.md` docs, [templates/github/pr-policy-gatekeeper.yml](templates/github/pr-policy-gatekeeper.yml) posts the structured diff to `POST /api/cicd/gatekeeper`. Locker decrypts your `#architecture`, `#rules`, and `#banned_dependencies` rules in-worker and returns HTTP `200` (pass) or HTTP `400` with an inline PR comment explaining the violation—blocking non-compliant merges automatically.
+
+---
+
+## Core Capabilities
+
+- **Zero Cross-Client Leakage:** Strict `org:<uuid>` / `team:<uuid>` tenant isolation across D1 ORM queries, per-vault DEKs, and Vectorize metadata filters.
+- **AES-256-GCM Envelope Encryption:** Per-vault DEKs wrapped by a platform KEK (or Enterprise BYOK), unwrapped into non-extractable Web Crypto keys with ephemeral plaintext zeroing (`EphemeralPlaintext.drop()`).
+- **Non-Destructive DLP Quarantine:** Write-time regex and Shannon entropy (`>= 4.05` bits/char) scanning flags secrets and PII as `isQuarantined = true` and redacts them to `"[REDACTED]"` for AI callers until human review.
+- **ABAC & Scoped Tokens:** `lkr_...` API tokens with 8-char prefix + PBKDF2 verification and per-tool bitmask permissions.
+- **GraphRAG & Semantic Recall:** Hybrid D1 blind-index pre-filtering, Cloudflare Vectorize (`bge-m3`), GraphRAG entity expansion, RRF ranking, and Workers AI Cross-Encoder reranking—all inside Cloudflare's edge boundary.
+- **SOC 2 Auditability:** Immutable `audit_logs`, Enterprise SAML/OIDC SSO, and Merkle-tree `audit_snapshots` (`/api/verify-proof`).
+
+---
+
+## FSL-1.1 Transparency & Licensed Enterprise BYOC
+
+Locker is published under the **Functional Source License 1.1 (FSL-1.1)** ([LICENSE](LICENSE)):
+
+- **Cryptographic Transparency:** Customers and security teams can directly audit Locker's encryption (`app/src/server/crypto.ts`), DLP quarantine (`app/src/server/dlp.ts`), Merkle proof verification (`app/src/server/crypto/proofs.ts`), and MCP isolation boundaries.
+- **Licensed Enterprise BYOC:** This repository serves as the codebase for **Enterprise Bring Your Own Cloud (BYOC)** deployments running inside a customer's dedicated Cloudflare account with custom D1, Vectorize, BYOK, and SAML/OIDC SSO.
+- **Commercial Restriction & Future Open Source:** You may use, copy, and modify the software for non-competing internal use; you may not use it to operate a competing commercial AI memory or policy service. On **June 8, 2028**, this version automatically converts to **Apache 2.0**.
+
+<details>
+<summary><strong>Enterprise BYOC & Local Development Setup</strong></summary>
+
+### Prerequisites
 
 - [Node.js](https://nodejs.org) 20+
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/) (`npm install -g wrangler`)
-- A Cloudflare account with:
-  - D1 database created
-  - Vectorize index created
-  - Workers AI enabled
-- A Stripe account (required only if billing is enabled)
+- A Cloudflare account with D1, Vectorize, KV, Queues, and Workers AI enabled
+- A Stripe account (for commercial/SaaS billing workflows)
 
----
-
-## Getting Started
-
-### 1. Clone and install
+### 1. Clone and Install
 
 ```bash
 git clone https://github.com/rogerleecormier/locker.git
@@ -92,216 +114,77 @@ cd locker
 npm install
 ```
 
-### 2. Create Cloudflare resources
+### 2. Provision Cloudflare Resources
 
 ```bash
-# Create D1 database
 npm run cf:d1:create
-
-# Create Vectorize index
 npm run cf:vectorize:create
 ```
 
-Update `app/wrangler.json` with the IDs returned by these commands.
+Update `app/wrangler.json` with your D1 database ID and Vectorize index binding.
 
-### 3. Configure environment
+### 3. Configure Environment
 
-Copy the example files and fill in your values:
+Create `.env` in the repository root for Drizzle/D1 migrations:
 
-```bash
-cp .env.example .env
-```
-
-**`.env`** (Cloudflare credentials for migrations):
-```
+```env
 CLOUDFLARE_ACCOUNT_ID=
 CLOUDFLARE_DATABASE_ID=
 CLOUDFLARE_D1_TOKEN=
 ```
 
-**`app/.dev.vars`** (local dev secrets):
-```
-ENCRYPTION_KEY=          # 32-byte hex string for AES-256
+Create `app/.dev.vars` for local Worker secrets:
+
+```env
+ENCRYPTION_KEY=          # 64-char hex string (32-byte AES-256 KEK)
 BETTER_AUTH_SECRET=      # Base64 secret for JWT signing
 BETTER_AUTH_URL=http://localhost:5173
-ADMIN_USER_ID=           # Your user ID after first sign-in
+ADMIN_USER_ID=
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_PUBLISHABLE_KEY=pk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 ```
 
-### 4. Apply database migrations
+### 4. Migrate & Run
 
 ```bash
 npm run db:migrate:local
-```
 
-### 5. Run locally
-
-```bash
-# Vite dev server — fast HMR, recommended for UI development
+# Vite dev server (UI + SSR)
 npm run dev
-# → http://localhost:5173
 
-# Wrangler dev — full Cloudflare emulation (D1, Vectorize, KV, Queues)
+# Wrangler dev (full Cloudflare emulation: D1, Vectorize, KV, Queues)
 npm run start
 ```
 
----
-
-## MCP Server Setup
-
-The MCP endpoint is available at `/api/mcp`. To connect an AI client:
-
-1. Sign in to Locker and generate an API token under **Settings → API Tokens**
-2. Add the endpoint to your AI client's MCP configuration:
-
-```json
-{
-  "mcpServers": {
-    "locker": {
-      "url": "https://your-deployment.pages.dev/api/mcp",
-      "headers": {
-        "Authorization": "Bearer <your-api-token>"
-      }
-    }
-  }
-}
-```
-
-**Available tools:**
-
-| Tool | Description |
-|---|---|
-| `recall_context` | Semantic search ranked by cosine similarity |
-| `commit_memory` | Persist a new fact to D1 and Vectorize |
-| `update_memory` | Modify an existing memory |
-| `delete_memory` | Soft or hard delete |
-| `sync_workspace_agent_configs` | Compile and push agent config files to a workspace |
-
-**Tested clients:** Claude (Web, Extension, CLI), ChatGPT, Antigravity 2.0
-
----
-
-## CLI Tool
-
-`locker-sync` syncs agent config files from your vault to any workspace.
-
-### Install
+### 5. Scripts & Testing
 
 ```bash
-npm install -D locker-sync
+npm run test          # Vitest (app) + CLI test suite
+npm run typecheck     # TypeScript validation
+npm run lint          # ESLint
+npm run format:check  # Prettier check
+npm run deploy        # Build + deploy to Cloudflare
 ```
 
-### Usage
-
-```bash
-npx locker-sync sync                            # → .cursorrules (default)
-npx locker-sync sync --format claude            # → CLAUDE.md
-npx locker-sync sync --format copilot           # → .github/copilot-instructions.md
-npx locker-sync sync --format gemini            # → GEMINI.md
-npx locker-sync sync --format agents            # → AGENTS.md
-npx locker-sync sync --format antigravity       # → .agents/rules/rules.md
-npx locker-sync sync --format claude --dry-run  # Preview without writing
-```
-
-On first run, you'll be prompted for your Locker API token, which is saved to `~/.locker/config.json`.
+</details>
 
 ---
 
-## Available Scripts
+## Project Structure
 
-```bash
-# Development
-npm run dev                  # Vite dev server
-npm run start                # Wrangler dev (full CF emulation)
-
-# Build & Deploy
-npm run build                # Production build
-npm run deploy               # Build + deploy to Cloudflare Pages
-
-# Database
-npm run db:generate          # Generate Drizzle migration files
-npm run db:migrate:local     # Apply migrations to local D1
-npm run db:migrate:remote    # Apply migrations to production D1
-npm run db:studio            # Open Drizzle Studio (visual DB browser)
-
-# Cloudflare Resources
-npm run cf:d1:create         # Create D1 database
-npm run cf:vectorize:create  # Create Vectorize index
-
-# Code Quality
-npm run typecheck            # TypeScript validation
-npm run test                 # Run all tests
-npm run lint                 # ESLint check
-npm run format               # Prettier format
-npm run format:check         # Check formatting without writing
-
-# CLI
-npm run cli                  # Run locker-sync CLI
 ```
-
----
-
-## Database Migrations
-
-Schema changes follow this workflow:
-
-```bash
-# 1. Edit app/src/db/schema.ts
-# 2. Generate a new migration
-npm run db:generate
-
-# 3. Apply and test locally
-npm run db:migrate:local
-npm run test
-
-# 4. Apply to production
-npm run db:migrate:remote
+locker/
+├── app/                          # TanStack Start web app + MCP server (Cloudflare Workers)
+│   ├── src/
+│   │   ├── db/                   # Drizzle ORM schema
+│   │   ├── server/               # Crypto, DLP, GraphRAG, orgContext, auth, billing, Merkle proofs
+│   │   ├── routes/               # Pages, /api/mcp, /api/cicd/gatekeeper, webhooks
+│   │   └── scheduled/            # Cron handlers
+│   ├── drizzle/migrations/       # D1 SQL migrations
+│   └── wrangler.json
+├── cli/                          # locker-sync CLI package
+├── templates/github/             # CI/CD workflow templates (pr-policy-gatekeeper.yml)
+├── SECURITY.md                   # Cryptographic architecture & vulnerability disclosure
+└── LICENSE                       # FSL-1.1
 ```
-
----
-
-## Testing
-
-```bash
-npm run test          # Run all tests
-npm run test:watch    # Watch mode
-```
-
-Test coverage includes: MCP operations, billing/Stripe, encryption, DLP, enterprise/audit features, Graph RAG, plan gating, input sanitization, text chunking, TOTP, and webhooks.
-
----
-
-## Deployment
-
-```bash
-npm run deploy
-```
-
-This builds the TanStack Start app with Vite and deploys to Cloudflare Pages via Wrangler. A daily cron trigger runs at 02:00 UTC for cleanup and archival tasks.
-
-Make sure production secrets are set in your Cloudflare dashboard under **Workers & Pages → Settings → Environment Variables** before deploying.
-
----
-
-## Security
-
-- All data lives on your own Cloudflare account
-- Sensitive memories use envelope encryption (AES-256)
-- Embeddings and LLM inference run on Cloudflare Workers AI — no external API calls
-- DLP scanning flags secrets and PII before storage
-- API tokens support per-tool permission scoping via bitmask
-- Full audit log of all operations stored in D1
-- TOTP 2FA with backup codes
-- JIT access with admin approval queue for elevated operations
-
----
-
-## License
-
-Locker is licensed under the **Functional Source License 1.1 (FSL-1.1)**. 
-
-- **For Developers:** You are free to view, fork, audit, and self-host Locker for personal or internal development use.
-- **For Businesses:** You cannot use this code to host a competing commercial context-locking or AI memory service. 
-- **Future Open Source:** This version automatically becomes fully open-source (Apache 2.0) on June 8, 2028.

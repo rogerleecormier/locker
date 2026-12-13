@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { FadeIn } from "./LandingAnimations";
 
-export function Section({ children, style, className }: { children: React.ReactNode; style?: React.CSSProperties; className?: string }) {
+export function Section({ id, children, style, className }: { id?: string; children: React.ReactNode; style?: React.CSSProperties; className?: string }) {
   return (
     <section
+      id={id}
       className={`px-6 py-12 md:py-[100px] mx-auto w-full${className ? ` ${className}` : ""}`}
       style={{ maxWidth: "1040px", ...style }}
     >

@@ -11,7 +11,7 @@ function kyselyMigrationShim(): Plugin {
   return {
     name: "kysely-migration-shim",
     transform(code, id) {
-      if (id.includes("node_modules/kysely/dist/index.js")) {
+      if (id.replace(/\\/g, "/").includes("node_modules/kysely/dist/index.js")) {
         return (
           code +
           `\nexport { DEFAULT_MIGRATION_TABLE, DEFAULT_MIGRATION_LOCK_TABLE } from './migration/migrator.js';\n`
@@ -24,6 +24,20 @@ function kyselyMigrationShim(): Plugin {
 export default defineConfig({
   resolve: {
     tsconfigPaths: true,
+  },
+  optimizeDeps: {
+    rolldownOptions: {
+      plugins: [kyselyMigrationShim() as never],
+    },
+  },
+  environments: {
+    ssr: {
+      optimizeDeps: {
+        rolldownOptions: {
+          plugins: [kyselyMigrationShim() as never],
+        },
+      },
+    },
   },
   plugins: [
     kyselyMigrationShim(),

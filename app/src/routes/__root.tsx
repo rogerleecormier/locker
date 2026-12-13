@@ -31,7 +31,12 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Locker — Personal Vault" },
+      { title: "Locker — Governed AI Context & Client Isolation" },
+      {
+        name: "description",
+        content:
+          "Managed B2B SaaS control plane for governed AI engineering context, isolated client vaults, cascade rule quarantine, PR policy gatekeeping, and Merkle audit snapshots.",
+      },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
@@ -93,7 +98,7 @@ function AuthGate({ children }: { children: ReactNode }) {
 
   const isPublic = PUBLIC_PATHS.includes(pathname);
 
-  if (isPending) {
+  if (!isPublic && isPending) {
     return (
       <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
         <span style={{ color: "var(--text-muted)", fontSize: 13 }}>Loading…</span>

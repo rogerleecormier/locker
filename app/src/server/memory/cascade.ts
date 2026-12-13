@@ -3,6 +3,16 @@ import { eq, inArray, sql, and, notInArray } from "drizzle-orm";
 import { memories, memoryDependencies, notifications } from "~/db/schema";
 import type { D1Database } from "@cloudflare/workers-types";
 
+const D1_IN_CHUNK_SIZE = 90;
+
+function chunkArray<T>(items: T[], size: number = D1_IN_CHUNK_SIZE): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
 export type CascadeInvalidationResult = {
   invalidatedParentId: string;
   invalidatedCount: number;
@@ -51,32 +61,24 @@ export async function invalidateMemoryCascade(
 
   // Step 2: Use recursive CTE to find all transitive dependents (children, grandchildren, etc.)
   // This query traverses the dependency graph starting from the parent and collects all reachable nodes.
-  const descendantRows = await db
-    .select({
-      childId: memoryDependencies.childId,
-      relationType: memoryDependencies.relationType,
-    })
-    .from(
-      sql`
-        WITH RECURSIVE dependents AS (
-          -- Base case: direct children of the parent
-          SELECT ${memoryDependencies.childId}, ${memoryDependencies.relationType}
-          FROM ${memoryDependencies}
-          WHERE ${memoryDependencies.parentId} = ${parentMemoryId}
-            AND ${memoryDependencies.userId} = ${userId}
+  const descendantRows = await db.all<{ childId: string; relationType: string }>(sql`
+    WITH RECURSIVE dependents AS (
+      -- Base case: direct children of the parent
+      SELECT childId, relationType
+      FROM memory_dependencies
+      WHERE parentId = ${parentMemoryId}
+        AND userId = ${userId}
 
-          UNION ALL
+      UNION ALL
 
-          -- Recursive case: children of children (transitive closure)
-          SELECT ${memoryDependencies.childId}, ${memoryDependencies.relationType}
-          FROM ${memoryDependencies}
-          JOIN dependents ON ${memoryDependencies.parentId} = dependents.childId
-          WHERE ${memoryDependencies.userId} = ${userId}
-        )
-        SELECT DISTINCT childId, relationType FROM dependents
-      `
+      -- Recursive case: children of children (transitive closure)
+      SELECT md.childId, md.relationType
+      FROM memory_dependencies md
+      JOIN dependents ON md.parentId = dependents.childId
+      WHERE md.userId = ${userId}
     )
-    .all();
+    SELECT DISTINCT childId, relationType FROM dependents
+  `);
 
   if (descendantRows.length === 0) {
     return {
@@ -88,29 +90,35 @@ export async function invalidateMemoryCascade(
   }
 
   const descendantIds = descendantRows.map((r) => r.childId as string);
+  const uniqueDescendantIds = [...new Set(descendantIds)];
 
-  // Step 3: Fetch the actual memory rows we're about to flag
-  const affectedMemoryRows = await db
-    .select({
-      id: memories.id,
-      fact: memories.fact,
-      isActive: memories.isActive,
-    })
-    .from(memories)
-    .where(inArray(memories.id, descendantIds))
-    .all();
+  // Step 3: Fetch the actual memory rows we're about to flag (chunked for D1 100-param limit)
+  const affectedMemoryRows: Array<{ id: string; fact: string; isActive: boolean }> = [];
+  for (const idChunk of chunkArray(uniqueDescendantIds)) {
+    const chunkRows = await db
+      .select({
+        id: memories.id,
+        fact: memories.fact,
+        isActive: memories.isActive,
+      })
+      .from(memories)
+      .where(inArray(memories.id, idChunk))
+      .all();
+    affectedMemoryRows.push(...chunkRows);
+  }
 
   // Step 4: Mark all descendant memories with a "needs_review" flag.
   // We add a quarantine flag to indicate cascade invalidation.
   // The fact string is left untouched; only metadata flags change.
-  if (descendantIds.length > 0) {
+  // Chunked to stay safely under Cloudflare D1's 100-bound-parameter limit.
+  for (const idChunk of chunkArray(uniqueDescendantIds)) {
     await db
       .update(memories)
       .set({
         isQuarantined: true, // Flag for human review
         lastAccessedAt: now,
       })
-      .where(inArray(memories.id, descendantIds))
+      .where(inArray(memories.id, idChunk))
       .run();
   }
 
@@ -298,13 +306,17 @@ export async function detectDependencyContradictions(
   const dependents = await getDirectDependents(d1, parentMemoryId, userId);
   if (dependents.length === 0) return [];
 
-  // Fetch the actual child memories for contradiction analysis
-  const childIds = dependents.map((d) => d.childId);
-  const childMemories = await db
-    .select()
-    .from(memories)
-    .where(inArray(memories.id, childIds))
-    .all();
+  // Fetch the actual child memories for contradiction analysis (chunked for D1 100-param limit)
+  const uniqueChildIds = [...new Set(dependents.map((d) => d.childId))];
+  const childMemories: Array<typeof memories.$inferSelect> = [];
+  for (const idChunk of chunkArray(uniqueChildIds)) {
+    const chunkRows = await db
+      .select()
+      .from(memories)
+      .where(inArray(memories.id, idChunk))
+      .all();
+    childMemories.push(...chunkRows);
+  }
 
   // Simple heuristic: flag if child fact contains inverse keywords
   const contradictions: Array<{ childId: string; reason: string }> = [];

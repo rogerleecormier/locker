@@ -3,7 +3,7 @@
 #
 # Required secrets in your GitHub repo settings:
 #   LOCKER_PROJECT_TOKEN  — a Locker API token (lkr_...) with read access to your vault
-#   LOCKER_GATEKEEPER_URL — base URL of your Locker deployment, e.g. https://locker.example.com
+#   LOCKER_GATEKEEPER_URL — base URL of your Locker deployment (https://locker.rcormier.dev for Managed Cloud SaaS, or your BYOC URL)
 #
 # Optional secrets / variables:
 #   LOCKER_PROJECT_KEY    — vault scope: "org:<uuid>" or "team:<uuid>"; leave unset for personal vault
