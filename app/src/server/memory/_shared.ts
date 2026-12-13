@@ -98,6 +98,7 @@ export async function persistChunkedVectors(
   memoryId: string,
   fact: string,
   sharedMeta: Record<string, VectorizeVectorMetadata>,
+  namespace?: string,
 ): Promise<number[]> {
   const chunked = await generateChunkedEmbeddings(ai, fact);
   const db = drizzle(d1, { schema: { memoryChunks } });
@@ -111,6 +112,7 @@ export async function persistChunkedVectors(
       vectorsToUpsert.push({
         id: memoryId,
         values: embedding,
+        ...(namespace ? { namespace } : {}),
         metadata: { ...sharedMeta, isChunk: "0" } as Record<string, VectorizeVectorMetadata>,
       });
     } else {
@@ -125,6 +127,7 @@ export async function persistChunkedVectors(
       vectorsToUpsert.push({
         id: chunkId,
         values: embedding,
+        ...(namespace ? { namespace } : {}),
         metadata: {
           ...sharedMeta,
           isChunk: "1",
@@ -137,8 +140,10 @@ export async function persistChunkedVectors(
 
   await vectorIndex.upsert(vectorsToUpsert);
 
-  if (chunkRows.length > 0) {
-    await db.insert(memoryChunks).values(chunkRows);
+  // memory_chunks has 5 columns; 18 rows * 5 = 90 bound params (<100 D1 limit).
+  const CHUNK_INSERT_BATCH = 18;
+  for (let i = 0; i < chunkRows.length; i += CHUNK_INSERT_BATCH) {
+    await db.insert(memoryChunks).values(chunkRows.slice(i, i + CHUNK_INSERT_BATCH));
   }
 
   return chunked[0].embedding;

@@ -17,6 +17,9 @@ export type SlackSummaryMessage = {
 export type CloudflareEnv = {
   DB: D1Database;
   DB_REPLICA?: D1Database;
+  CONTROL_DB?: D1Database;
+  D1_SHARD_01?: Fetcher;
+  [shardBinding: `D1_SHARD_${string}`]: Fetcher | undefined;
   SESSION_KV: KVNamespace;
   VECTOR_INDEX: VectorizeIndex;
   AI: Ai;
