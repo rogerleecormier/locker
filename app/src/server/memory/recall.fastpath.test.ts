@@ -123,6 +123,7 @@ vi.mock("~/server/enterprise", () => ({
 
 vi.mock("~/server/planGate", () => ({
   getUserEffectivePlan: vi.fn(async () => ({ planId: mockState.planId, orgId: null })),
+  isFeatureGloballyEnabled: vi.fn(async () => true),
 }));
 
 vi.mock("~/server/graphRag", () => ({
