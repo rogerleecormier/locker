@@ -1,8 +1,8 @@
 # Locker 🔒
 
-**Locker** is a modern, premium long-term memory vault and Model Context Protocol (MCP) server. It acts as a centralized repository for personal context, developer guidelines, project states, and background references, designed to bridge the gap between different AI assistants (such as Claude, ChatGPT, Gemini, Perplexity, and Grok).
+**Locker** is a **Governed AI Engineering Context & Policy Control Plane** and Model Context Protocol (MCP) server for multi-client software agencies and SOC 2 engineering teams. It provides isolated, AES-256-GCM encrypted Organization, Team, and Client Vaults exposed to AI coding assistants (Claude, Cursor, Antigravity, GitHub Copilot, Gemini, ChatGPT) via OAuth 2.1 and scoped CI/Service tokens.
 
-With Locker, you can import, manage, search, and delete personal memories via a beautiful, responsive web interface, and seamlessly expose those memories to your AI agents via an integrated MCP server endpoint.
+With Locker, teams manage authoritative rules, policies, and project context via the web control plane, bootstrap lean `AGENTS.md` pointers with `npx locker-sync init`, and enforce rules on pull requests via the CI/CD PR Policy Gatekeeper.
 
 ---
 
@@ -25,23 +25,17 @@ Locker is built using a modern, high-performance Cloudflare-native stack:
 
 ## ✨ Key Features
 
-1.  **AI-Powered Bulk Ingest**:
-    *   Paste raw conversation exports or unstructured logs from ChatGPT, Claude, Gemini, Perplexity, Grok, etc.
-    *   Locker parses, cleans, and extracts discrete factual statements and classifies them into structured categories (`rules`, `projects`, `references`) using Llama 3.3.
-2.  **Advanced Deduplication Engine**:
-    *   **Intra-batch Deduplication**: Compares embeddings of incoming memories using high-performance cosine similarity math to filter out duplicates in a single ingest batch.
-    *   **Cross-Reference Deduplication**: Queries Cloudflare Vectorize to find existing similar memories.
-    *   **Orphan Prevention**: Cross-references Vectorize matches against the SQLite D1 database. If a vector exists in Vectorize but the corresponding D1 record is missing (e.g., after database clears), it is treated as an orphan rather than a duplicate, preventing false-positive skips during import.
-3.  **Model Context Protocol (MCP) Server**:
-    *   Exposes a native JSON-RPC MCP endpoint at `/api/mcp` for agent integration.
-    *   **Tested & Supported Clients**: Claude (Web, Extension, CLI), ChatGPT, and Antigravity 2.0 (Editor & CLI).
-    *   Supported tools:
-        *   `recall_context`: Semantic search over stored long-term memory ranking facts by cosine similarity.
-        *   `commit_memory`: Persists a new fact into D1 and Vectorize in real-time.
-4.  **Admin Operations Panel**:
-    *   Real-time database vs vector count statistics.
-    *   Automatic orphaned record detection (D1 records missing vector index counterparts).
-    *   Destructive maintenance operations: Clear Vectorize only, Clear DB only, or full system nuke.
+1.  **Isolated Client Vaults & Envelope Encryption**:
+    *   Per-vault AES-256-GCM DEKs wrapped by a platform KEK (or tenant BYOK on Scale / Enterprise), strict D1 & Vectorize tenant fencing, and non-destructive DLP secret quarantine (`>= 4.05` bits/char entropy threshold).
+2.  **Anti-Bloat CLI & PR Policy Gatekeeper**:
+    *   Bootstrap lean `<1 KB` `AGENTS.md` pointers and MCP configs with `npx locker-sync init`, audit repos for bloat/secrets with `npx locker-sync audit`, and enforce rules on pull requests via `POST /api/cicd/gatekeeper`.
+3.  **Enterprise Identity & Verifiable Offboarding**:
+    *   WorkOS SAML/OIDC SSO and SCIM Directory Sync with instant revocation, Merkle-tree `audit_snapshots` (`/api/verify-proof`), and signed **Cryptographic Wipe Certificates** for client offboarding.
+4.  **Model Context Protocol (MCP) Server**:
+    *   Exposes a native JSON-RPC MCP endpoint at `/api/mcp` with OAuth 2.1 (PKCE S256) for interactive clients and scoped `lkr_...` CI/Service tokens for headless automation.
+    *   Core tools include `recall_context` (hybrid GraphRAG + `bge-m3` + blind-index recall) and `commit_memory` (DLP-scanned encrypted persistence).
+5.  **Optional Bulk Import**:
+    *   Ingest legacy plain text, structured JSON, or exported conversations with Workers AI categorization, deduplication, and DLP quarantine checks before commit.
 
 ---
 
@@ -102,4 +96,4 @@ Below is a reference of the npm scripts defined in `package.json`:
 
 ## 🔒 Security & Privacy
 
-Since Locker runs entirely on your own Cloudflare account (using your own D1 instance, Vectorize index, and Workers AI models), your personal memories and preferences remain strictly private to you. No third-party APIs or external vector databases are used.
+See the repository root [SECURITY.md](../SECURITY.md) for full details on AES-256-GCM envelope encryption, DLP secret quarantine, Cryptographic Wipe Certificates, and private vulnerability disclosure.

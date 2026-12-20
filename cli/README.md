@@ -38,7 +38,7 @@ npx locker-sync audit
 locker init [options]
 
 Options:
-  -p, --project <key>  Project workspace key (default: personal scope)
+  -p, --project <key>  Project workspace key (default: active org/workspace scope)
   --host <url>         Locker API base URL (default: https://locker.rcormier.dev)
   --dry-run            Print planned files without writing to disk
 ```

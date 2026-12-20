@@ -323,7 +323,7 @@ ROOT = SHA256(all_pairs_combined)`}
           Stage 3.1: Client Vault Offboarding &amp; Cryptographic Wipe Certificates
         </h4>
         <p style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.6, margin: "0 0 10px 0" }}>
-          Available on Business, Business (Comp), and Enterprise tiers (<code>vaultOffboarding</code>)
+          Available on Scale / Compliance and Enterprise BYOC tiers (<code>vaultOffboarding</code>)
           under <strong>Team Space → Security</strong>. Offboarding executes in a deterministic sequence:
         </p>
         <ul style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.8, margin: 0, paddingLeft: 20 }}>

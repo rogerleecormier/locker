@@ -65,10 +65,10 @@ export default function Templates(_props: SectionProps) {
 
       <Grid>
         <Card accent="purple">
-          <CardTitle>Personal templates</CardTitle>
+          <CardTitle>Workspace templates</CardTitle>
           <CardBody>
-            Scoped to your user account by default. Only you can see and apply them. Ideal for your
-            own repeating project patterns.
+            Scoped to your private workspace by default. Only authorized users can see and apply them.
+            Ideal for repeating project patterns before promoting them org-wide.
           </CardBody>
         </Card>
         <Card accent="blue">

@@ -117,8 +117,8 @@ function SignupPage() {
     <div style={styles.page}>
       <div style={styles.card}>
         <LockerLogo size={32} linked={false} />
-        <h1 style={styles.title}>Create your vault</h1>
-        <p style={styles.subtitle}>Your memories, encrypted and private</p>
+        <h1 style={styles.title}>Create your organization</h1>
+        <p style={styles.subtitle}>Provision an isolated, AES-256-GCM encrypted Client Vault</p>
 
         <form onSubmit={handleSubmit} style={styles.form}>
           <div style={styles.field}>
@@ -127,7 +127,7 @@ function SignupPage() {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Roger"
+              placeholder="Jane Doe"
               required
               style={styles.input}
             />
@@ -138,7 +138,7 @@ function SignupPage() {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
+              placeholder="you@company.com"
               required
               style={styles.input}
             />
@@ -169,7 +169,7 @@ function SignupPage() {
           {error && <p style={styles.error}>{error}</p>}
 
           <button type="submit" disabled={loading} style={styles.btn}>
-            {loading ? "Creating account…" : "Create account"}
+            {loading ? "Creating organization…" : "Create organization account"}
           </button>
         </form>
 

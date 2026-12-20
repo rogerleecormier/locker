@@ -15,7 +15,7 @@ const PILLARS = [
   {
     icon: "🚫",
     title: "DLP Quarantine",
-    body: "Shannon entropy gating (≥ 4.0 bits/char) catches high-entropy secrets. Structural pattern detection covers AWS keys, lkr_ tokens, GitHub PATs, Stripe keys, PEM blocks, and database URIs. PII regex detects emails, SSNs, phone numbers, and credit cards. Any match returns [REDACTED] to calling agents.",
+    body: "Shannon entropy gating (≥ 4.05 bits/char) catches high-entropy secrets. Structural pattern detection covers AWS keys, lkr_ tokens, GitHub PATs, Stripe keys, PEM blocks, and database URIs. PII regex detects emails, SSNs, phone numbers, and credit cards. Any match returns [REDACTED] to calling agents.",
   },
   {
     icon: "🛡️",
@@ -59,7 +59,7 @@ const PILLARS = [
   },
   {
     icon: "🌐",
-    title: "BYOK Client-Side Encryption (Enterprise)",
+    title: "BYOK Client-Side Encryption (Scale / Enterprise)",
     body: "Bring Your Own Key enables true end-to-end encryption where the plaintext never leaves your browser. Memories are encrypted using AES-256-GCM with Web Crypto API before transmission. The server receives only opaque Base64 ciphertext and never decrypts on your behalf. Supports local hex keys or external KMS endpoints (AWS KMS, HashiCorp Vault, Cloudflare KMS).",
   },
   {
@@ -70,7 +70,7 @@ const PILLARS = [
   {
     icon: "🔑",
     title: "Enterprise SSO (SAML/OIDC) & SCIM via WorkOS",
-    body: "Business and Enterprise organizations can connect Okta, Microsoft Entra ID, and Google Workspace via the WorkOS Admin Portal. Verified domains route sign-ins through WorkOS SSO, while verified SCIM webhooks (POST /api/webhooks/workos) immediately revoke sessions, OAuth 2.1 tokens, and MCP access on offboarding.",
+    body: "Scale / Compliance and Enterprise BYOC organizations can connect Okta, Microsoft Entra ID, and Google Workspace via the WorkOS Admin Portal. Verified domains route sign-ins through WorkOS SSO, while verified SCIM webhooks (POST /api/webhooks/workos) immediately revoke sessions, OAuth 2.1 tokens, and MCP access on offboarding.",
   },
 ];
 
@@ -109,7 +109,7 @@ export default function SecurityPrivacy(_props: SectionProps) {
         <strong style={{ color: "var(--text)", display: "block", marginBottom: 6 }}>
           Defense-in-depth summary
         </strong>
-        Server-side envelope encryption (all plans) + BYOK client-side encryption (Enterprise) protect data at rest.
+        Server-side envelope encryption (all plans) + BYOK client-side encryption (Scale / Enterprise) protect data at rest.
         DLP and AI sanitization protect data at write time. PBKDF2 and TOTP protect token and identity surfaces.
         ABAC and JIT gating protect runtime agent access. Enterprise SSO enforces centralized identity with audit trails.
         The human approval queue and audit trail protect against autonomous agent mutation. Ephemeral V8 isolates

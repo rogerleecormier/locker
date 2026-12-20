@@ -15,7 +15,7 @@ export default function EnterpriseSsoScim({ origin }: SectionProps) {
     {
       step: "1",
       title: "Open Organization → Security",
-      text: "Ensure your organization is on Business or Enterprise (enterpriseSSO feature enabled). Navigate to Team Space → Security.",
+      text: "Ensure your organization is on Scale / Compliance or Enterprise BYOC (enterpriseSSO feature enabled). Navigate to Team Space → Security.",
     },
     {
       step: "2",

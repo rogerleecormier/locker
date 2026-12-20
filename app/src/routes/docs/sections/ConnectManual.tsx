@@ -90,7 +90,7 @@ export default function ConnectManual({ origin, handleCopy }: SectionProps) {
     2
   );
 
-  const cliSnippet = `LOCKER_TOKEN=your-token npx locker-sync sync --format claude`;
+  const cliSnippet = `npx locker-sync init --project <org-or-team-key>\nnpx locker-sync audit --strict`;
 
   return (
     <div>
@@ -184,8 +184,12 @@ export default function ConnectManual({ origin, handleCopy }: SectionProps) {
             locker-sync CLI
           </h4>
           <p style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.6, margin: "0 0 10px 0" }}>
-            Pass the token via the <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>--token</code> flag or the{" "}
-            <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>LOCKER_TOKEN</code> environment variable:
+            Bootstrap a lean <code>AGENTS.md</code> pointer, <code>.mcp.json</code>, and PR Gatekeeper workflow with{" "}
+            <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>init</code>, and scan for bloat or secrets with{" "}
+            <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>audit</code>. Pass tokens via{" "}
+            <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>--token</code> or{" "}
+            <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>LOCKER_API_TOKEN</code> (legacy{" "}
+            <code style={{ fontFamily: "monospace", fontSize: 12 }}>sync --format</code> remains supported):
           </p>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 6 }}>
             <span style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", fontWeight: 600 }}>

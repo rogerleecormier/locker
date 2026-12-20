@@ -116,7 +116,7 @@ await mcp.store_credential({
 }
 ```
 
-## Memory Storage
+## Context Persistence
 
 Each webhook creates a memory with:
 - **Category**: `projects`
@@ -154,11 +154,11 @@ Replayed webhooks return `200 OK` with `duplicate: true`.
 
 ## Multi-Tenancy
 
-### Personal Scope
+### Sandbox / User Scope
 
-Token with `scopeType: personal` → memory stored in user's personal vault.
+Legacy user-scoped tokens (`scopeType: personal`) resolve to the caller's isolated sandbox vault. Prefer `organization` or `team` scopes for production workflows.
 
-**Secret lookup**: User's credential vault.
+**Secret lookup**: Caller's scoped credential vault.
 
 ### Organization Scope
 
@@ -251,10 +251,11 @@ locker recall_context --query "webhook" --tag "webhook"
 
 Governed by org quota (`org_quotas.monthlyCommits`). Each webhook counts as one commit operation.
 
-Default quotas:
-- Free: 500 commits/month
-- Business: 5,000 commits/month
-- Enterprise: Unlimited
+Default plan quotas:
+- Sandbox: 1,000 memories, 5 API tokens, 7-day audit retention
+- Team / Agency Core: Unlimited commits/memories, 50 API tokens, 90-day audit retention
+- Scale / Compliance: Unlimited commits/memories/tokens, 365-day audit retention
+- Enterprise BYOC: Unlimited (self-hosted FSL-1.1 Cloudflare)
 
 ## Migration from v0
 

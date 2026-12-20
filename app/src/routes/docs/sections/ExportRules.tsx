@@ -161,7 +161,7 @@ export default function ExportRules({ handleCopy }: SectionProps) {
               fontWeight: 600,
             }}
           >
-            Sync all formats
+            Sync all formats (legacy static rules)
           </span>
           <button
             onClick={() => handleCopy(SYNC_ALL_CMD)}
@@ -203,7 +203,7 @@ export default function ExportRules({ handleCopy }: SectionProps) {
               fontWeight: 600,
             }}
           >
-            Sync a single format (example: claude)
+            Sync a single format (legacy example: claude)
           </span>
           <button
             onClick={() => handleCopy(SYNC_CLAUDE_CMD)}

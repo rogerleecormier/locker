@@ -115,9 +115,10 @@ export default function TeamCollaboration(_props: SectionProps) {
             Each active team member occupies one billing seat. The plan tier sets the maximum seat count:
           </p>
           <ul style={{ margin: "0 0 10px 0", paddingLeft: 18, lineHeight: 1.9 }}>
-            <li><strong style={{ color: "var(--text)" }}>Free</strong> — limited seat count, single team.</li>
-            <li><strong style={{ color: "var(--text)" }}>Business</strong> — expanded seat limit, multiple teams, webhook support.</li>
-            <li><strong style={{ color: "var(--text)" }}>Enterprise</strong> — unlimited seats, SSO, custom workspace key policies, SLA.</li>
+            <li><strong style={{ color: "var(--text)" }}>Sandbox ($0)</strong> — up to 2 org members, 1 vault, 1,000 memories, 5 API tokens, 7-day audit retention.</li>
+            <li><strong style={{ color: "var(--text)" }}>Team / Agency Core ($29/seat/mo, $24 annual)</strong> — unlimited isolated client vaults, cascade invalidation, recommendation queue, webhooks, PR Policy Gatekeeper, 50 API tokens, 90-day audit retention.</li>
+            <li><strong style={{ color: "var(--text)" }}>Scale / Compliance ($59/seat/mo, $49 annual)</strong> — everything in Team plus BYOK, Cryptographic Wipe Certificates, Merkle Audit Snapshots, WorkOS SAML SSO &amp; SCIM Directory Sync, SIEM export, 365-day audit retention, unlimited API tokens.</li>
+            <li><strong style={{ color: "var(--text)" }}>Enterprise BYOC (Custom)</strong> — self-hosted FSL-1.1 Cloudflare deployment, unlimited audit retention, dedicated support &amp; SLAs.</li>
           </ul>
           <p style={{ margin: 0 }}>
             Owners can view current seat usage and upgrade the plan from{" "}

@@ -21,7 +21,7 @@ Get governed AI context and CI/CD policy enforcement running in under two minute
 
 ### 2. Connect Your AI Coding Assistant (MCP)
 
-Add Locker's managed MCP endpoint to your AI client configuration (Claude, Cursor, Antigravity, ChatGPT):
+Interactive AI clients (Claude.ai, Antigravity, remote MCP) should authenticate via **OAuth 2.1 (PKCE S256)**. For headless clients or CI/CD runners, use a scoped `lkr_...` **CI/Service Token**:
 
 ```json
 {
@@ -36,17 +36,16 @@ Add Locker's managed MCP endpoint to your AI client configuration (Claude, Curso
 }
 ```
 
-### 3. Sync Workspace Rules (`locker-sync`)
+### 3. Bootstrap & Audit Your Repo (`locker-sync`)
 
-Pull authoritative vault rules directly into repo-native instruction files (`CLAUDE.md`, `.cursorrules`, `GEMINI.md`, `AGENTS.md`, `.github/copilot-instructions.md`, `.agents/rules/rules.md`):
+Bootstrap a lean (`<1 KB`) `AGENTS.md` pointer, `.mcp.json`, `.agents/mcp_config.json`, and PR Gatekeeper workflow—and audit existing rule files for token bloat, plaintext secrets, and conflicts:
 
 ```bash
-npm install -D locker-sync
-npx locker-sync sync --format claude
-npx locker-sync sync --format cursor
+npx locker-sync init --project <org-or-team-key>
+npx locker-sync audit --strict
 ```
 
-`locker-sync` defaults to `https://locker.rcormier.dev` (override with `LOCKER_HOST` for Enterprise BYOC).
+`locker-sync` defaults to `https://locker.rcormier.dev` (override with `LOCKER_HOST` for Enterprise BYOC). Legacy static rule export (`npx locker-sync sync --format claude|cursor`) remains supported for backward compatibility.
 
 ### 4. Enforce Rules on Pull Requests
 
@@ -84,7 +83,18 @@ Rule Change ──▶ Cascade Quarantine ──▶ Recommendation Queue ──�
 - **Non-Destructive DLP Quarantine:** Write-time regex and Shannon entropy (`>= 4.05` bits/char) scanning flags secrets and PII as `isQuarantined = true` and redacts them to `"[REDACTED]"` for AI callers until human review.
 - **ABAC & Scoped Tokens:** `lkr_...` API tokens with 8-char prefix + PBKDF2 verification and per-tool bitmask permissions.
 - **GraphRAG & Semantic Recall:** Hybrid D1 blind-index pre-filtering, Cloudflare Vectorize (`bge-m3`), GraphRAG entity expansion, RRF ranking, and Workers AI Cross-Encoder reranking—all inside Cloudflare's edge boundary.
-- **SOC 2 Auditability:** Immutable `audit_logs`, Enterprise SAML/OIDC SSO, and Merkle-tree `audit_snapshots` (`/api/verify-proof`).
+- **SOC 2 Auditability & Offboarding:** Immutable `audit_logs`, **WorkOS SAML/OIDC SSO & SCIM Directory Sync** (with instant revocation), Merkle-tree `audit_snapshots` (`/api/verify-proof`), and **Cryptographic Wipe Certificates** for verifiable client vault offboarding.
+
+---
+
+## Pricing & Plans
+
+| Tier | Price | Key Limits & Capabilities |
+|---|---|---|
+| **Sandbox** (`sandbox`) | **$0** Forever | 1 vault, up to 2 org members, 1,000 memories, 5 API tokens, 7-day audit retention, `locker-sync` CLI, Basic DLP, conflict detection |
+| **Team / Agency Core** (`team`) | **$29** / seat / month ($24 annual) | Unlimited isolated client vaults, unlimited memories/recalls/teams, 50 API tokens, 90-day audit retention, cascade invalidation, recommendation queue, webhooks, PR Policy Gatekeeper, Knowledge Graph |
+| **Scale / Compliance** (`scale`) | **$59** / seat / month ($49 annual) | Everything in Team + unlimited API tokens, 365-day audit retention, Priority AI & Deep-Recall 70B, BYOK encryption, Client Vault Offboarding & Cryptographic Wipe Certificates, Merkle Audit Snapshots, Custom ABAC Policies, SIEM export, WorkOS SAML SSO & SCIM Directory Sync |
+| **Enterprise BYOC** (`enterprise`) | **Custom** (Self-hosted FSL-1.1 Cloudflare) | Everything in Scale + unlimited audit retention, BYOC self-hosted deployment, dedicated support & custom SLAs |
 
 ---
 

@@ -12,7 +12,7 @@ function CopyIcon({ size = 14 }: { size?: number }) {
 export default function ConnectionAuth({ origin, handleCopy }: SectionProps) {
   const steps = [
     { step: "1", text: "Navigate to the Admin page from the top navigation bar." },
-    { step: "2", text: "Under the personal settings sidebar, click CI/Service Tokens." },
+    { step: "2", text: "Under Organization Settings → Security & Access, click CI/Service Tokens." },
     { step: "3", text: "Click + New CI/Service Token for non-interactive CI/CD runners and automation (interactive AI clients like Claude should connect via OAuth 2.1)." },
   ];
 
@@ -20,7 +20,10 @@ export default function ConnectionAuth({ origin, handleCopy }: SectionProps) {
     <div>
       <h2 style={{ fontSize: 26, fontWeight: 800, color: "var(--text)", marginBottom: 8, letterSpacing: "-0.02em" }}>Connection & Authentication</h2>
       <p style={{ color: "var(--text-muted)", fontSize: 14, lineHeight: 1.6, marginBottom: 24 }}>
-        To connect an external AI model or development assistant to Locker, you must supply the Model Context Protocol (MCP) endpoint address and a cryptographically signed API token.
+        Interactive AI clients (Claude.ai, Antigravity, remote MCP) should authenticate via{" "}
+        <strong>OAuth 2.1 (PKCE S256)</strong>. For non-interactive CI/CD pipelines, webhooks, and
+        headless automation, supply the Model Context Protocol (MCP) endpoint address with a
+        scoped <code>lkr_...</code> <strong>CI/Service Token</strong>.
       </p>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 16, marginBottom: 32 }}>
