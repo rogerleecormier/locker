@@ -206,7 +206,7 @@ export function MemoryTemplatesMockup() {
         <div style={{ width: 10, height: 10, borderRadius: "50%", background: "#ef4444", opacity: 0.7 }} />
         <div style={{ width: 10, height: 10, borderRadius: "50%", background: "#f59e0b", opacity: 0.7 }} />
         <div style={{ width: 10, height: 10, borderRadius: "50%", background: "#22c55e", opacity: 0.7 }} />
-        <span style={{ marginLeft: 8, fontSize: 11, color: "var(--text-muted)", flex: 1 }}>Memory Templates</span>
+        <span style={{ marginLeft: 8, fontSize: 11, color: "var(--text-muted)", flex: 1 }}>Policy &amp; Runbook Templates</span>
         <span style={{ fontSize: 10, background: "var(--accent-dim)", color: "var(--accent)", border: "1px solid rgba(168,85,247,0.3)", borderRadius: 20, padding: "2px 8px", fontWeight: 600 }}>
           {templates.length} templates
         </span>

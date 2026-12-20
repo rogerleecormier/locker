@@ -90,13 +90,13 @@ const FEATURES: Feature[] = [
   {
     icon: <IconTool />,
     title: "Tech Stack Wizard & CLI Sync",
-    desc: "Generate .cursorrules, CLAUDE.md, AGENTS.md, and 4 more formats from your stack. Push rules to disk with npx locker-sync sync or wire into pre-commit hooks for automatic drift prevention.",
+    desc: "Generate .cursorrules, CLAUDE.md, AGENTS.md, and 4 more formats from your stack. Bootstrap repos with npx locker-sync init and run npx locker-sync audit to detect rule bloat, conflicts, and secrets before commit.",
     category: "developer",
     delay: 120,
   },
   {
     icon: <IconTemplate />,
-    title: "Memory Templates",
+    title: "Policy & Runbook Templates",
     desc: "Deploy pre-built coding guidelines, DevOps runbooks, and SOC2 compliance controls directly to developer agents. One-click ingestion to any scope.",
     category: "developer",
     delay: 180,
@@ -131,8 +131,8 @@ const FEATURES: Feature[] = [
   },
   {
     icon: <IconGraph />,
-    title: "Knowledge Graph Visualization",
-    desc: "Interactive canvas maps every entity — services, files, libraries, APIs — and their relationships extracted by Workers AI. Explore multi-hop connections across your vault visually.",
+    title: "Rule Dependency & Impact Graph",
+    desc: "Interactive canvas maps every policy rule, service, file, library, and API — plus causal dependencies extracted by Workers AI. Trace downstream blast radius and cascade impacts across your vault visually.",
     category: "developer",
     delay: 480,
   },
@@ -208,15 +208,15 @@ const FEATURES: Feature[] = [
   },
   {
     icon: <IconCheck />,
-    title: "Mutation Queue Enforcement",
-    desc: "Agent mutations (commit, update, delete) are automatically held for human review when triggered by agent tokens. Color-coded approval cards prevent destructive changes without sign-off. Supports both pending mutations and JIT access requests with 30-minute HMAC-signed approval URLs.",
+    title: "Proposed Rule Mutations (Queued for Human Sign-Off)",
+    desc: "Agent mutations (commit_memory, update_memory, delete_memory) are automatically queued for human sign-off when triggered by agent tokens. Color-coded approval cards prevent destructive changes without review. Supports both pending rule mutations and JIT access requests with 30-minute HMAC-signed approval URLs.",
     category: "governance",
     delay: 900,
   },
   {
     icon: <IconSearch />,
-    title: "Intelligent Memory Consolidation",
-    desc: "Retrieved memories are deterministically de-duplicated and grouped by category in fast mode (zero LLM calls), or synthesized in gated deep mode. Preserves authority markers and reduces token consumption.",
+    title: "Rule Deduplication & Conflict Synthesis",
+    desc: "Retrieved repo rules are deterministically de-duplicated and grouped by policy category in fast mode (zero LLM calls), or synthesized for conflicts in gated deep mode. Preserves authority markers and reduces token consumption.",
     category: "developer",
     delay: 960,
   },
@@ -273,7 +273,7 @@ const CATEGORIES: { id: Category; label: string; icon?: React.ReactNode }[] = [
 ];
 
 export function FeatureFilter() {
-  const [activeCategory, setActiveCategory] = useState<Category>("developer");
+  const [activeCategory, setActiveCategory] = useState<Category>("governance");
 
   const filtered = useMemo(() => {
     if (activeCategory === "all") return FEATURES;

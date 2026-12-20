@@ -85,16 +85,17 @@ export function LockerLogo({ size = 18, linked = true, className, textClassName 
         whiteSpace: "nowrap",
       }}
     >
-      <span className={textClassName} style={{ color: "var(--text, #f3f1f8)", lineHeight: 1, marginRight: -Math.round(lockSize * 0.11) }}>L</span>
+      <span className="sr-only">Locker</span>
+      <span aria-hidden="true" className={textClassName} style={{ color: "var(--text, #f3f1f8)", lineHeight: 1, marginRight: -Math.round(lockSize * 0.11) }}>L</span>
       <LockerPadlock size={lockSize} />
-      <span className={textClassName} style={{ color: "var(--text, #f3f1f8)", lineHeight: 1, marginLeft: -Math.round(lockSize * 0.11) }}>cker</span>
+      <span aria-hidden="true" className={textClassName} style={{ color: "var(--text, #f3f1f8)", lineHeight: 1, marginLeft: -Math.round(lockSize * 0.11) }}>cker</span>
     </span>
   );
 
   if (!linked) return wordmark;
 
   return (
-    <Link to="/" style={{ textDecoration: "none" }}>
+    <Link to="/" aria-label="Locker" style={{ textDecoration: "none" }}>
       {wordmark}
     </Link>
   );

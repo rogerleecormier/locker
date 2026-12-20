@@ -14,22 +14,27 @@ const demoPlayground = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<{ result: string }> => {
     if (data.action === "add") {
-      return { result: `✅ Memory committed: "${data.text}" — encrypted and indexed.` };
+      return { result: `🟡 Proposed rule mutation queued for human sign-off: "${data.text}" — held in Recommendation Queue (commit_memory).` };
     } else {
-      return { result: `🔍 Searching your vault for "${data.text}"…\nTop match: "${data.text}" — similarity 0.94 · encrypted · tagged [playground]` };
+      return { result: `🔍 Recall against governed repo rules for "${data.text}"…\nTop match: "${data.text}" — similarity 0.94 · active policy · encrypted` };
     }
   });
 
-const SAMPLE_MEMORIES = [
-  "Always prefer TypeScript strict mode — use `satisfies` to validate return shapes without widening.",
-  "Cloudflare D1 uses WAL mode by default; batch writes into transactions to avoid write-rate limits.",
-  "MCP recall_context fuses semantic, keyword, and recency scores via RRF with deterministic deduplication in fast mode (zero-LLM default).",
-  "Agent tokens use ABAC policies — restrict which memory categories an autonomous agent can read or write.",
-  "envelope encryption: memory text → AES-256-GCM under DEK; DEK wrapped by KEK stored in env var.",
+interface SampleRule {
+  text: string;
+  status: "active" | "quarantined";
+}
+
+const SAMPLE_RULES: SampleRule[] = [
+  { text: "Always enforce TypeScript strict mode — use `satisfies` to validate return shapes without widening.", status: "active" },
+  { text: "Cloudflare D1 uses WAL mode by default; batch writes into transactions to avoid write-rate limits.", status: "active" },
+  { text: "MCP recall_context fuses semantic, keyword, and recency scores via RRF with deterministic deduplication in fast mode (zero-LLM default).", status: "active" },
+  { text: "Agent tokens use ABAC policies — restrict which policy categories an autonomous agent can read or write.", status: "active" },
+  { text: "CONFLICT: Target Node 18 LTS for CI builds (conflicts with active rule requiring Node 20+ for Workers tooling).", status: "quarantined" },
 ];
 
 export function PlaygroundCard() {
-  const [memories, setMemories] = useState(SAMPLE_MEMORIES);
+  const [rules, setRules] = useState<SampleRule[]>(SAMPLE_RULES);
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<"add" | "search">("search");
   const [log, setLog] = useState<Array<{ type: "in" | "out"; text: string }>>([]);
@@ -57,7 +62,7 @@ export function PlaygroundCard() {
       try { sessionStorage.setItem("demo_ops", String(newOps)); } catch {}
       setLog((prev) => [...prev, { type: "out", text: res.result }]);
       if (mode === "add") {
-        setMemories((prev) => [text, ...prev]);
+        setRules((prev) => [{ text, status: "active" }, ...prev]);
       }
     } catch {
       setLog((prev) => [...prev, { type: "out", text: "⚠️ Playground unavailable. Please try again." }]);
@@ -67,6 +72,7 @@ export function PlaygroundCard() {
   }
 
   const exhausted = ops >= MAX_DEMO_OPS;
+  const quarantinedCount = rules.filter((r) => r.status === "quarantined").length;
 
   return (
     <div className="mx-auto w-full px-6 py-12 md:py-[60px]" style={{ maxWidth: "860px" }}>
@@ -77,8 +83,8 @@ export function PlaygroundCard() {
         <h2 style={{ fontSize: "clamp(22px, 4vw, 32px)", fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 10 }}>
           Try Locker right now — no account needed
         </h2>
-        <p style={{ fontSize: 14, color: "var(--text-muted)", maxWidth: 520, margin: "0 auto" }}>
-          Add facts or search this pre-seeded vault. Powered by the same encryption and semantic retrieval engine as production.
+        <p style={{ fontSize: 14, color: "var(--text-muted)", maxWidth: 560, margin: "0 auto" }}>
+          Inspect 5 governed repo rules (with 1 quarantined conflict), run hybrid recall, or propose a rule mutation queued for human sign-off.
         </p>
       </div>
 
@@ -86,20 +92,35 @@ export function PlaygroundCard() {
         <div className="min-w-0" style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 14, overflow: "hidden" }}>
           <div style={{ padding: "14px 18px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 8 }}>
             <LockerPadlock size={14} />
-            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>Vault</span>
-            <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-muted)", background: "var(--accent-dim)", padding: "2px 8px", borderRadius: 20, fontWeight: 600 }}>{memories.length} memories</span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--text)" }}>Policy Vault</span>
+            <span style={{ marginLeft: "auto", fontSize: 10, color: "var(--text-muted)", background: "var(--accent-dim)", padding: "2px 8px", borderRadius: 20, fontWeight: 600 }}>
+              {rules.length} governed repo rules ({quarantinedCount} quarantined conflict)
+            </span>
           </div>
           <div style={{ padding: "10px", display: "flex", flexDirection: "column", gap: 6, maxHeight: 280, overflowY: "auto" }}>
-            {memories.map((m, i) => (
-              <div key={i} style={{
-                padding: "8px 12px",
-                background: i === 0 && memories[0] !== SAMPLE_MEMORIES[0] ? "rgba(168,85,247,0.08)" : "rgba(148,163,184,0.04)",
-                border: `1px solid ${i === 0 && memories[0] !== SAMPLE_MEMORIES[0] ? "rgba(168,85,247,0.2)" : "var(--border)"}`,
-                borderRadius: 8, fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5,
-              }}>
-                🔒 {m}
-              </div>
-            ))}
+            {rules.map((r, i) => {
+              const isNew = i === 0 && r.text !== SAMPLE_RULES[0].text;
+              const isQuarantined = r.status === "quarantined";
+              return (
+                <div key={i} style={{
+                  padding: "8px 12px",
+                  background: isQuarantined ? "rgba(245,158,11,0.08)" : isNew ? "rgba(168,85,247,0.08)" : "rgba(148,163,184,0.04)",
+                  border: `1px solid ${isQuarantined ? "rgba(245,158,11,0.35)" : isNew ? "rgba(168,85,247,0.2)" : "var(--border)"}`,
+                  borderRadius: 8, fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5,
+                }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: isQuarantined ? 4 : 0 }}>
+                    <span>{isQuarantined ? "⚠️" : "🔒"}</span>
+                    {isQuarantined && (
+                      <span style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "#fbbf24", background: "rgba(245,158,11,0.15)", border: "1px solid rgba(245,158,11,0.35)", borderRadius: 999, padding: "1px 6px" }}>
+                        Quarantined Conflict
+                      </span>
+                    )}
+                    {!isQuarantined && <span>{r.text}</span>}
+                  </div>
+                  {isQuarantined && <div style={{ color: "#fde68a" }}>{r.text}</div>}
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -114,7 +135,7 @@ export function PlaygroundCard() {
 
           <div ref={logRef} style={{ flex: 1, padding: 12, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6, minHeight: 160, maxHeight: 200 }}>
             {log.length === 0 && (
-              <div style={{ color: "var(--text-muted)", fontSize: 11, opacity: 0.6, fontFamily: "monospace" }}>$ try searching or adding a fact...</div>
+              <div style={{ color: "var(--text-muted)", fontSize: 11, opacity: 0.6, fontFamily: "monospace" }}>$ recall rules or propose a rule mutation...</div>
             )}
             {log.map((l, i) => (
               <div key={i} style={{ fontSize: 11, lineHeight: 1.6, fontFamily: "monospace", color: l.type === "in" ? "var(--accent)" : "var(--text-muted)", paddingLeft: l.type === "out" ? 14 : 0 }}>
@@ -149,7 +170,7 @@ export function PlaygroundCard() {
                         cursor: "pointer", transition: "all 0.15s",
                       }}
                     >
-                      {m === "search" ? "🔍 recall_context" : "✍️ commit_memory"}
+                      {m === "search" ? "🔍 recall_context" : "📝 commit_memory (queued)"}
                     </button>
                   ))}
                 </div>
@@ -158,7 +179,7 @@ export function PlaygroundCard() {
                     id="playground-input"
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
-                    placeholder={mode === "search" ? "Search your vault…" : "Add a new fact…"}
+                    placeholder={mode === "search" ? "Query governed repo rules…" : "Propose a repo rule mutation…"}
                     disabled={loading}
                     style={{ flex: 1, fontSize: 11, padding: "7px 10px", borderRadius: 6 }}
                   />

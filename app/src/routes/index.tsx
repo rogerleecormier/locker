@@ -91,8 +91,10 @@ function LandingPage() {
               <strong style={{ color: "var(--text)" }}>Cascade Rule Quarantine</strong>, a mandatory{" "}
               <strong style={{ color: "var(--text)" }}>Recommendation Queue</strong>,{" "}
               <strong style={{ color: "var(--text)" }}>PR Policy Gatekeeper</strong>, and{" "}
-              <strong style={{ color: "var(--text)" }}>Merkle Audit Snapshots</strong>. Sync scoped rules with{" "}
-              <code style={{ fontFamily: "monospace", fontSize: 15, color: "var(--accent)" }}>npx locker-sync sync</code>.
+              <strong style={{ color: "var(--text)" }}>Merkle Audit Snapshots</strong>. Bootstrap scoped rules with{" "}
+              <code style={{ fontFamily: "monospace", fontSize: 15, color: "var(--accent)" }}>npx locker-sync init</code>{" "}
+              and detect rule bloat, conflicts, and secrets with{" "}
+              <code style={{ fontFamily: "monospace", fontSize: 15, color: "var(--accent)" }}>npx locker-sync audit</code>.
             </p>
 
             <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
@@ -141,6 +143,84 @@ function LandingPage() {
         <PlaygroundCard />
       </div>
 
+      {/* ── CLOSED GOVERNANCE LOOP (LEAD NARRATIVE) ── */}
+      <div style={{ background: "var(--surface)", borderBottom: "1px solid var(--border)" }}>
+        <Section>
+          <FadeIn>
+            <div style={{ textAlign: "center", marginBottom: 40 }}>
+              <SectionLabel>Closed Governance Loop</SectionLabel>
+              <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 12 }}>
+                Every rule change is quarantined, reviewed, and gated before merge
+              </h2>
+              <p style={{ fontSize: 14, color: "var(--text-muted)", maxWidth: 680, margin: "0 auto", lineHeight: 1.7 }}>
+                Locker operates as a policy control plane — not a passive memory database. Every change flows through an enforced four-stage loop before reaching developer agents or production branches.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3" style={{ marginBottom: 48 }}>
+              {[
+                { num: "01", title: "Rule Change", desc: "Human edit, PR webhook, or agent-proposed mutation via MCP" },
+                { num: "02", title: "Cascade Rule Quarantine", desc: "Conflicting & downstream dependent rules are flagged and isolated" },
+                { num: "03", title: "Recommendation Queue", desc: "Proposed rule mutations wait for explicit human sign-off" },
+                { num: "04", title: "PR Policy Gatekeeper", desc: "CI blocks banned deps and policy drift before merge" },
+              ].map((stage, i) => (
+                <div
+                  key={stage.num}
+                  style={{
+                    background: "var(--surface2)",
+                    border: "1px solid rgba(168,85,247,0.22)",
+                    borderRadius: 12,
+                    padding: "16px 14px",
+                    textAlign: "left",
+                    position: "relative",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                    <span style={{ fontSize: 10, fontWeight: 700, fontFamily: "monospace", color: "var(--accent)", background: "var(--accent-dim)", border: "1px solid rgba(168,85,247,0.3)", borderRadius: 999, padding: "2px 8px" }}>
+                      {stage.num}
+                    </span>
+                    {i < 3 && (
+                      <span aria-hidden="true" style={{ fontSize: 13, color: "var(--accent)", opacity: 0.7 }}>→</span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)", marginBottom: 4 }}>{stage.title}</div>
+                  <div style={{ fontSize: 11, color: "var(--text-muted)", lineHeight: 1.5 }}>{stage.desc}</div>
+                </div>
+              ))}
+            </div>
+          </FadeIn>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-14 items-center">
+            <div className="min-w-0 overflow-hidden">
+              <FadeIn delay={150}>
+                <ReviewQueueMockup />
+              </FadeIn>
+            </div>
+            <div className="min-w-0">
+              <FadeIn>
+                <SectionLabel>Governance &amp; Isolation</SectionLabel>
+                <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 16 }}>
+                  Isolated Client Vaults, Cascade Quarantine &amp; Recommendation Queue
+                </h2>
+                <p style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.8, marginBottom: 24 }}>
+                  No agent can cross client boundaries or mutate a policy vault without human sign-off. Agent{" "}
+                  <code style={{ fontFamily: "monospace", fontSize: 13, color: "var(--accent)" }}>commit_memory</code>,{" "}
+                  <code style={{ fontFamily: "monospace", fontSize: 13, color: "var(--accent)" }}>update_memory</code>,{" "}
+                  and{" "}
+                  <code style={{ fontFamily: "monospace", fontSize: 13, color: "var(--accent)" }}>delete_memory</code>{" "}
+                  calls are treated as <strong style={{ color: "var(--text)" }}>Proposed Rule Mutations (Queued for Human Sign-Off)</strong> — while Cascade Rule Quarantine flags downstream dependencies and PR Policy Gatekeeper blocks drift before merge.
+                </p>
+                <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
+                  <CheckItem>Color-coded review cards: red for deletions, blue for edits, amber for contradictions</CheckItem>
+                  <CheckItem>Async contradiction &amp; cascade audits: conflicting rules surface as amber archive recommendations</CheckItem>
+                  <CheckItem>Authoritative org policies always take precedence over personal context</CheckItem>
+                  <CheckItem>Full version history with rollback — every change timestamped and actor-attributed</CheckItem>
+                  <CheckItem>Passing <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>confirm: true</code> has zero effect on agent tokens — queue is mandatory</CheckItem>
+                </ul>
+              </FadeIn>
+            </div>
+          </div>
+        </Section>
+      </div>
+
       {/* ── STACK WIZARD SECTION ── */}
       <Section>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-14 items-center">
@@ -160,7 +240,7 @@ function LandingPage() {
                 <CheckItem>Tailored coding constraints generated dynamically from 12 stack categories</CheckItem>
                 <CheckItem>Outputs: Cursor, Claude Code, Copilot, Gemini CLI, Antigravity, OpenAI Codex</CheckItem>
                 <CheckItem>Optimized instructions reduce context-window waste and hallucinations</CheckItem>
-                <CheckItem>Sync to disk via <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>npx locker-sync sync</code> or wire into your pre-commit hook</CheckItem>
+                <CheckItem>Bootstrap with <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>npx locker-sync init</code> and catch bloat, conflicts, or secrets with <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>npx locker-sync audit</code></CheckItem>
                 <CheckItem>Save reusable stack profiles as team templates for one-click onboarding</CheckItem>
               </ul>
             </FadeIn>
@@ -197,7 +277,7 @@ function LandingPage() {
                 </p>
                 <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
                   <CheckItem><strong style={{ color: "var(--text)" }}>recall_context</strong> — fast-path hybrid bge-m3 + FTS5 + RRF + GraphRAG recall (zero-LLM default), with gated deep mode</CheckItem>
-                  <CheckItem><strong style={{ color: "var(--text)" }}>commit_memory / update_memory / delete_memory</strong> — agent mutations queue for human approval; destructive ops never execute silently</CheckItem>
+                  <CheckItem><strong style={{ color: "var(--text)" }}>commit_memory / update_memory / delete_memory</strong> — Proposed Rule Mutations (Queued for Human Sign-Off); destructive ops never execute silently</CheckItem>
                   <CheckItem><strong style={{ color: "var(--text)" }}>store_credential / retrieve_credential</strong> — encrypted secret vault, returned as <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>[REDACTED]</code> unless explicitly authorized</CheckItem>
                   <CheckItem><strong style={{ color: "var(--text)" }}>sync_agent_configs</strong> — compile and write all agent config formats to disk in one call</CheckItem>
                   <CheckItem><strong style={{ color: "var(--text)" }}>list_accessible_scopes</strong> — discover personal, org, and team vaults the token can reach</CheckItem>
@@ -243,6 +323,7 @@ function LandingPage() {
       </Section>
 
       {/* ── VERIFIABLE PROOFS ── */}
+      <div style={{ background: "var(--surface)", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
       <Section>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-14 items-center">
           <div className="min-w-0">
@@ -310,40 +391,6 @@ function LandingPage() {
           </div>
         </div>
       </Section>
-
-      {/* ── GOVERNANCE & REVIEWS ── */}
-      <div style={{ background: "var(--surface)", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
-        <Section>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-14 items-center">
-            <div className="min-w-0 overflow-hidden">
-              <FadeIn delay={150}>
-                <ReviewQueueMockup />
-              </FadeIn>
-            </div>
-            <div className="min-w-0">
-              <FadeIn>
-                <SectionLabel>Governance &amp; Isolation</SectionLabel>
-                <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 16 }}>
-                  Isolated Client Vaults, Cascade Quarantine &amp; Recommendation Queue
-                </h2>
-                <p style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.8, marginBottom: 24 }}>
-                  No agent can cross client boundaries or mutate a vault without human sign-off. Agent{" "}
-                  <code style={{ fontFamily: "monospace", fontSize: 13, color: "var(--accent)" }}>update_memory</code>{" "}
-                  and{" "}
-                  <code style={{ fontFamily: "monospace", fontSize: 13, color: "var(--accent)" }}>delete_memory</code>{" "}
-                  calls enter the Recommendation Queue — while Cascade Rule Quarantine flags downstream dependencies and PR Policy Gatekeeper blocks drift before merge.
-                </p>
-                <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
-                  <CheckItem>Color-coded review cards: red for deletions, blue for edits, amber for contradictions</CheckItem>
-                  <CheckItem>Async contradiction &amp; cascade audits: conflicting facts surface as amber archive recommendations</CheckItem>
-                  <CheckItem>Authoritative org memories always take precedence over personal context</CheckItem>
-                  <CheckItem>Full version history with rollback — every change timestamped and actor-attributed</CheckItem>
-                  <CheckItem>Passing <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>confirm: true</code> has zero effect on agent tokens — queue is mandatory</CheckItem>
-                </ul>
-              </FadeIn>
-            </div>
-          </div>
-        </Section>
       </div>
 
       {/* ── API TOKENS & ABAC ── */}
@@ -376,7 +423,7 @@ function LandingPage() {
         </div>
       </Section>
 
-      {/* ── MEMORY TEMPLATES ── */}
+      {/* ── POLICY & RUNBOOK TEMPLATES ── */}
       <div style={{ background: "var(--surface)", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)" }}>
         <Section>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-14 items-center">
@@ -389,12 +436,12 @@ function LandingPage() {
             </div>
             <div className="min-w-0">
               <FadeIn>
-                <SectionLabel>Memory Templates</SectionLabel>
+                <SectionLabel>Policy &amp; Runbook Templates</SectionLabel>
                 <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 16 }}>
                   Standardize guidelines, security policies, and runbooks in minutes
                 </h2>
                 <p style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.8, marginBottom: 24 }}>
-                  Accelerate workspace onboarding. Locker ships pre-built memory templates for DevOps, CI/CD, DevSecOps, SOC2 compliance, project management, and product management — ready to deploy to any org or team vault in one click.
+                  Accelerate workspace onboarding. Locker ships pre-built policy &amp; runbook templates for DevOps, CI/CD, DevSecOps, SOC2 compliance, project management, and product management — ready to deploy to any org or team vault in one click.
                 </p>
                 <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
                   <CheckItem>One-click template ingestion to personal, team, or org vault</CheckItem>
@@ -420,7 +467,7 @@ function LandingPage() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
           <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
-            <Step num="1" title="Build or Import Context" desc="Run the Tech Stack Wizard to generate agent configs, ingest pre-built memory templates, paste chatbot exports, or register GitHub/Linear webhooks to auto-commit on PR merge or ticket completion." delay={0} />
+            <Step num="1" title="Build or Import Context" desc="Run the Tech Stack Wizard to generate agent configs, ingest pre-built policy & runbook templates, paste chatbot exports, or register GitHub/Linear webhooks to auto-commit on PR merge or ticket completion." delay={0} />
             <Step num="2" title="DLP Scan, Encrypt & Graph-Enrich" desc="Every write passes through entropy-based DLP (secrets, PII, adversarial content) and AI sanitization before AES-256-GCM encryption. Workers AI simultaneously extracts entity nodes and relationship edges into the GraphRAG knowledge graph." delay={100} />
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
@@ -489,7 +536,7 @@ function LandingPage() {
               },
               {
                 title: "DevOps & Infrastructure",
-                desc: "Maintain memory templates for CI/CD pipelines, Docker security policies, and deployment runbooks. Register GitHub and Linear webhooks to auto-commit PR summaries and ticket learnings to the team vault. Use the PR Policy Gatekeeper to block banned dependencies and architectural drift before they ever merge.",
+                desc: "Maintain policy & runbook templates for CI/CD pipelines, Docker security policies, and deployment runbooks. Register GitHub and Linear webhooks to auto-commit PR summaries and ticket learnings to the team vault. Use the PR Policy Gatekeeper to block banned dependencies and architectural drift before they ever merge.",
                 icon: <IconDevOps />,
               },
               {
