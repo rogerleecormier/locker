@@ -1,147 +1,103 @@
 # locker-sync
 
-> Sync authoritative stack rules and agent config files from your [Locker](https://locker.rcormier.dev) vault directly to your local workspace.
+> Anti-bloat workspace bootstrapper and MCP context manager for your [Locker](https://locker.rcormier.dev) vault.
 
 ---
 
-## What it does
+## Why Anti-Bloat?
 
-`locker-sync` calls the `sync_workspace_agent_configs` tool on your Locker MCP server and writes the compiled rules file to the correct path in your project. No database access, no local server — it authenticates over HTTPS using your Locker API token.
+Claude Code v2.1.277+, Cursor, GitHub Copilot, OpenAI Codex, and Google Antigravity all read `AGENTS.md` natively. Large, static instruction files degrade agent accuracy and inflate token costs.
 
-**Supported output formats:**
-
-| Flag value     | File written                           | Target IDE / Agent          |
-|----------------|----------------------------------------|-----------------------------|
-| `cursor`       | `.cursorrules`                         | Cursor Editor               |
-| `claude`       | `CLAUDE.md`                            | Claude Code CLI / Extension |
-| `copilot`      | `.github/copilot-instructions.md`      | GitHub Copilot Chat         |
-| `gemini`       | `GEMINI.md`                            | Gemini Code Assist          |
-| `agents`       | `AGENTS.md`                            | OpenAI Codex / General      |
-| `antigravity`  | `.agents/rules/rules.md`               | Google Antigravity          |
+Instead of duplicating static prose into every IDE config file, `locker-sync` bootstraps:
+1. A **lean (<1 KB) `AGENTS.md` pointer** instructing agents to call Locker's `recall_context` MCP tool on demand for task-scoped, approved rules.
+2. **MCP client configs**: `.mcp.json` (Claude Code / Cursor) and `.agents/mcp_config.json` (Google Antigravity using `serverUrl`), merged non-destructively with any existing servers.
+3. **CI/CD Gatekeeper**: `.github/workflows/locker-pr-gatekeeper.yml` in warn-only mode by default.
 
 ---
 
 ## Quick Start
 
 ```bash
-# Sync .cursorrules to your current workspace
-npx locker-sync sync
+# Bootstrap lean AGENTS.md, .mcp.json, .agents/mcp_config.json, and PR gatekeeper
+npx locker-sync init --project my-project-key
 
-# Sync CLAUDE.md for a specific project scope
-npx locker-sync sync --format claude --project my-project-key
+# Preview what init will write without touching disk
+npx locker-sync init --dry-run
 
-# Preview what would be written without touching disk
-npx locker-sync sync --format gemini --dry-run
+# Audit existing AGENTS.md, CLAUDE.md, and .cursorrules for bloat, secrets, and conflicts
+npx locker-sync audit
 ```
 
 ---
 
-## Authentication
+## Commands
 
-On first run, the CLI will prompt you for your Locker API token.  
-Generate one at: **Settings → API Tokens** in your Locker dashboard.
-
-Token resolution order:
-
-1. `--token` flag
-2. `LOCKER_API_TOKEN` environment variable
-3. `~/.locker/config.json` (saved on first interactive login)
-4. Interactive readline prompt (saves to config file automatically)
-
-### Saving a token manually
-
-```json
-// ~/.locker/config.json  (created automatically or manually)
-{
-  "token": "lkr_your_token_here"
-}
-```
-
----
-
-## All Options
+### `locker init` (Primary)
 
 ```
-locker sync [options]
+locker init [options]
 
 Options:
-  --format, -f    Output format (default: cursor)
-                  Choices: cursor | claude | copilot | gemini | agents | antigravity
-
-  --project, -p   Project workspace key (default: personal scope)
-                  Examples: "locker", "org:my-org-id", "team:my-team-id"
-
-  --host          Locker API base URL
-                  Default: https://locker.rcormier.dev
-
-  --token         API token (overrides LOCKER_API_TOKEN and config file)
-
-  --dry-run       Print what would be written without touching disk
-
-  --help, -h      Show this help message
+  -p, --project <key>  Project workspace key (default: personal scope)
+  --host <url>         Locker API base URL (default: https://locker.rcormier.dev)
+  --dry-run            Print planned files without writing to disk
 ```
 
----
+### `locker audit`
 
-## Git Pre-Commit Hook
+Scans `AGENTS.md`, `CLAUDE.md`, and `.cursorrules` across the repository for token bloat (>1024 bytes / >256 est. tokens), potential plaintext secrets, and conflicting instructions.
 
-Keep agent config files always in sync before every commit.
+```
+locker audit [options]
 
-**`.git/hooks/pre-commit`** (make executable with `chmod +x .git/hooks/pre-commit`):
-
-```sh
-#!/bin/sh
-# Sync Locker rules before committing
-npx locker-sync sync --format cursor --project "${LOCKER_PROJECT_KEY:-}"
+Options:
+  --max-bytes <n>   Maximum bytes before flagging bloat (default: 1024)
+  --max-tokens <n>  Maximum estimated tokens before flagging bloat (default: 256)
+  --strict          Exit with code 1 if bloat, secrets, or conflicts are found
 ```
 
-Or use it with [husky](https://typicode.github.io/husky/):
+### `locker status` & `locker auth`
 
 ```bash
-npx husky add .husky/pre-commit "npx locker-sync sync --format cursor"
+# Save your Locker API token to ~/.locker/config.json
+npx locker-sync auth login
+
+# Check credential authorization and local config files
+npx locker-sync status
+```
+
+Token resolution order for authenticated commands (`status`, `sync`):
+1. `--token` flag
+2. `LOCKER_API_TOKEN` environment variable
+3. `~/.locker/config.json`
+4. Interactive readline prompt
+
+### `locker sync` (Legacy)
+
+Kept for backward compatibility when static rule files are still required:
+
+| Flag value    | File written                      | Target IDE / Agent          |
+|---------------|-----------------------------------|-----------------------------|
+| `cursor`      | `.cursorrules`                    | Cursor Editor               |
+| `claude`      | `CLAUDE.md`                       | Claude Code CLI / Extension |
+| `copilot`     | `.github/copilot-instructions.md` | GitHub Copilot Chat         |
+| `gemini`      | `GEMINI.md`                       | Gemini Code Assist          |
+| `agents`      | `AGENTS.md`                       | OpenAI Codex / General      |
+| `antigravity` | `.agents/rules/rules.md`          | Google Antigravity          |
+
+```bash
+npx locker-sync sync --format cursor --project my-project-key
+npx locker-sync sync --format claude --dry-run
 ```
 
 ---
 
 ## Environment Variables
 
-| Variable              | Description                              |
-|-----------------------|------------------------------------------|
-| `LOCKER_API_TOKEN`    | Your Locker API token (`lkr_...`)        |
-| `LOCKER_HOST`         | Override default host (optional)         |
-
----
-
-## Pointing at a local dev server
-
-```bash
-npx locker-sync sync \
-  --host http://localhost:5173 \
-  --token lkr_your_local_token \
-  --format cursor
-```
-
----
-
-## How it works
-
-Under the hood, `locker-sync` sends a single JSON-RPC 2.0 request to your Locker server's `/api/mcp` endpoint:
-
-```json
-{
-  "jsonrpc": "2.0",
-  "method": "tools/call",
-  "params": {
-    "name": "sync_workspace_agent_configs",
-    "arguments": {
-      "formatType": "cursor",
-      "projectKey": "my-project"
-    }
-  }
-}
-```
-
-The server queries your D1 database for all active `stack` category memories (plus any memories tagged `#architecture`, `#baseline`, `#stack`, or `#blueprint`), compiles them into the requested format, and returns the file content and target path. The CLI writes the file to disk relative to your current working directory.
+| Variable           | Description                       |
+|--------------------|-----------------------------------|
+| `LOCKER_API_TOKEN` | Your Locker API token (`lkr_...`) |
+| `LOCKER_HOST`      | Override default host (optional)  |
 
 ---
 

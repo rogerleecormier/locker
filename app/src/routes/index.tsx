@@ -194,7 +194,7 @@ function LandingPage() {
                   endpoint. JSON-RPC 2.0 streamable HTTP transport. Sign in with OAuth once, or supply a Bearer token for headless agents.
                 </p>
                 <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
-                  <CheckItem><strong style={{ color: "var(--text)" }}>recall_context</strong> — hybrid bge-m3 + FTS5 + RRF fusion, Llama-3.3-70B cross-encoder reranking, GraphRAG entity expansion</CheckItem>
+                  <CheckItem><strong style={{ color: "var(--text)" }}>recall_context</strong> — fast-path hybrid bge-m3 + FTS5 + RRF + GraphRAG recall (zero-LLM default), with gated deep mode</CheckItem>
                   <CheckItem><strong style={{ color: "var(--text)" }}>commit_memory / update_memory / delete_memory</strong> — agent mutations queue for human approval; destructive ops never execute silently</CheckItem>
                   <CheckItem><strong style={{ color: "var(--text)" }}>store_credential / retrieve_credential</strong> — encrypted secret vault, returned as <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>[REDACTED]</code> unless explicitly authorized</CheckItem>
                   <CheckItem><strong style={{ color: "var(--text)" }}>sync_agent_configs</strong> — compile and write all agent config formats to disk in one call</CheckItem>
@@ -333,7 +333,7 @@ function LandingPage() {
                 </p>
                 <ul style={{ listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
                   <CheckItem>Color-coded review cards: red for deletions, blue for edits, amber for contradictions</CheckItem>
-                  <CheckItem>Contradiction detection: Llama 3.3-70B flags conflicting facts as amber archive recommendations</CheckItem>
+                  <CheckItem>Async contradiction &amp; cascade audits: conflicting facts surface as amber archive recommendations</CheckItem>
                   <CheckItem>Authoritative org memories always take precedence over personal context</CheckItem>
                   <CheckItem>Full version history with rollback — every change timestamped and actor-attributed</CheckItem>
                   <CheckItem>Passing <code style={{ fontFamily: "monospace", fontSize: 12, color: "var(--accent)" }}>confirm: true</code> has zero effect on agent tokens — queue is mandatory</CheckItem>
@@ -492,7 +492,7 @@ function LandingPage() {
               },
               {
                 title: "Security & Compliance",
-                desc: "Enforce SOC2 controls and GDPR rulesets in authoritative org scopes. DLP quarantine catches secrets before they persist. ABAC agent policies prevent scope leakage. Audit logs track every MCP call with IP and user-agent. Cryptographic Merkle snapshots prove memory existence at specific times for compliance audits.",
+                desc: "Enforce SOC2 controls and GDPR rulesets in authoritative org scopes. DLP quarantine catches secrets before they persist, WorkOS SAML SSO & SCIM immediately revoke MCP tokens on offboarding, and Stage 3.1 Vault Offboarding issues signed Merkle Wipe Certificates after cryptographic DEK destruction.",
                 icon: <IconCompliance />,
               },
               {
@@ -524,67 +524,51 @@ function LandingPage() {
             Start with a $0 Sandbox vault. Upgrade for multi-client isolation, Cascade Rule Quarantine, Recommendation Queue, PR Policy Gatekeeper, and Merkle Audit Snapshots.
           </p>
         </FadeIn>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-10 text-left">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-10 text-left">
           {[
             {
-              name: "Sandbox",
-              price: "$0",
-              cadence: "forever",
-              badge: "Evaluation",
-              desc: "Solo evaluation of governed MCP context and CLI rule syncing.",
+              name: "Personal",
+              price: "Free",
+              cadence: "Forever",
+              badge: "Sandbox",
+              desc: "Solo evaluation of governed OAuth 2.1 MCP context and locker-sync CLI.",
               features: [
-                "1 isolated vault (500 rules)",
-                "2,000 MCP recalls / month",
+                "500 encrypted memories & 2,000 recalls/mo",
                 "AES-256-GCM envelope encryption",
-                "npx locker-sync CLI & 3 tokens",
+                "npx locker-sync init & audit CLI (3 tokens)",
+                "Conflict detection & DLP quarantine",
               ],
               cta: "Start Free Sandbox",
               to: "/signup" as const,
               highlight: false,
             },
             {
-              name: "Team & Agency Core",
-              price: "$29",
+              name: "Business",
+              price: "$12",
               cadence: "per seat / month",
               badge: "Most Popular",
-              desc: "Multi-client isolation and human-in-the-loop governance for agencies & teams.",
+              desc: "Multi-client isolation, WorkOS SAML SSO & SCIM, and Cryptographic Vault Offboarding.",
               features: [
-                "Isolated Client Vaults (up to 10 orgs)",
-                "Cascade Rule Quarantine & DLP",
-                "Recommendation Queue approvals",
-                "ABAC agent tokens & audit logs",
+                "10,000 memories, 50,000 recalls/mo, 50 seats",
+                "WorkOS SAML/OIDC SSO & automated SCIM revocation",
+                "Vault Offboarding & signed Merkle Wipe Certificates",
+                "BYOK encryption, GraphRAG, PR Gatekeeper & audit logs",
               ],
-              cta: "Launch Team Core",
+              cta: "Get Business",
               to: "/signup" as const,
               highlight: true,
             },
             {
-              name: "Scale & Compliance",
-              price: "$59",
-              cadence: "per seat / month",
-              badge: "SOC 2 Ready",
-              desc: "Automated CI/CD policy enforcement and verifiable compliance proofs.",
-              features: [
-                "Everything in Team & Agency Core",
-                "PR Policy Gatekeeper (/api/cicd)",
-                "Merkle Audit Snapshots & proofs",
-                "GraphRAG + GitHub/Linear/Slack",
-              ],
-              cta: "Get Scale & Compliance",
-              to: "/signup" as const,
-              highlight: false,
-            },
-            {
-              name: "Enterprise BYOC",
+              name: "Enterprise",
               price: "Custom",
-              cadence: "annual contract",
+              cadence: "Contact us",
               badge: "Dedicated",
-              desc: "Bring Your Own Cloud / Key with enforced enterprise SSO and SLAs.",
+              desc: "Unlimited scale, Priority AI deep-mode synthesis, and dedicated support.",
               features: [
-                "Everything in Scale & Compliance",
-                "BYOK / BYOC deployment isolation",
-                "SAML 2.0 & OIDC enforced SSO",
-                "Custom retention & dedicated SLA",
+                "Everything in Business",
+                "Unlimited memories, recalls, seats & teams",
+                "Priority AI & recall_context deep-mode gate",
+                "Dedicated support & custom retention",
               ],
               cta: "Contact Sales",
               to: "/pricing" as const,

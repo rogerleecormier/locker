@@ -4,12 +4,14 @@ import path from "node:path";
 
 const CONTROL_UP = path.resolve(__dirname, "../../drizzle/migrations/control/0001_tenant_registry.up.sql");
 const CONTROL_DOWN = path.resolve(__dirname, "../../drizzle/migrations/control/0001_tenant_registry.down.sql");
+const CONTROL_AUDIT_UP = path.resolve(__dirname, "../../drizzle/migrations/control/0002_control_audit_logs.up.sql");
+const CONTROL_AUDIT_DOWN = path.resolve(__dirname, "../../drizzle/migrations/control/0002_control_audit_logs.down.sql");
 const TENANT_UP = path.resolve(__dirname, "../../drizzle/migrations/tenant/0001_tenant_vault_init.up.sql");
 const TENANT_DOWN = path.resolve(__dirname, "../../drizzle/migrations/tenant/0001_tenant_vault_init.down.sql");
 
 describe("Control & Tenant SQL Migrations and Clean Rollbacks", () => {
   it("provides paired up and down migration files", () => {
-    for (const file of [CONTROL_UP, CONTROL_DOWN, TENANT_UP, TENANT_DOWN]) {
+    for (const file of [CONTROL_UP, CONTROL_DOWN, CONTROL_AUDIT_UP, CONTROL_AUDIT_DOWN, TENANT_UP, TENANT_DOWN]) {
       expect(fs.existsSync(file)).toBe(true);
       expect(fs.readFileSync(file, "utf8").trim().length).toBeGreaterThan(0);
     }
@@ -29,13 +31,15 @@ describe("Control & Tenant SQL Migrations and Clean Rollbacks", () => {
     const controlDb = new DatabaseSync(":memory:");
     controlDb.exec("PRAGMA foreign_keys = ON;");
     controlDb.exec(fs.readFileSync(CONTROL_UP, "utf8"));
+    controlDb.exec(fs.readFileSync(CONTROL_AUDIT_UP, "utf8"));
 
     const controlTables = controlDb
       .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
       .all()
       .map((r: { name: string }) => r.name);
-    expect(controlTables).toEqual(["d1_shard_workers", "d1_warm_pool", "tenant_databases"]);
+    expect(controlTables).toEqual(["control_audit_logs", "d1_shard_workers", "d1_warm_pool", "tenant_databases"]);
 
+    controlDb.exec(fs.readFileSync(CONTROL_AUDIT_DOWN, "utf8"));
     controlDb.exec(fs.readFileSync(CONTROL_DOWN, "utf8"));
     const controlAfterDown = controlDb
       .prepare("SELECT name FROM sqlite_master WHERE type='table'")

@@ -20,17 +20,18 @@ interface ToolDef {
 const tools: ToolDef[] = [
   {
     name: "recall_context",
-    badge: "Hybrid GraphRAG",
+    badge: "Hybrid Fast-Path / GraphRAG",
     badgeColor: "#a855f7",
     description:
-      "Hybrid GraphRAG retrieval — combines semantic vector search (bge-m3), FTS5 keyword search, and recency decay via Reciprocal Rank Fusion. Decrypts top candidates and reranks with Llama-3.3-70B. Returns the most relevant memories for the given query.",
+      "Hybrid GraphRAG retrieval — combines semantic vector search (bge-m3 in tenant-isolated Vectorize namespaces), FTS5 keyword search, GraphRAG entity expansion, and recency decay via Reciprocal Rank Fusion. Defaults to mode='fast' (deterministic deduplication, zero LLM calls). Optional mode='deep' (Enterprise / priorityAI) adds cross-encoder reranking and LLM synthesis.",
     params: [
       { name: "query", type: "string", required: true, description: "Natural-language search query" },
       { name: "limit", type: "number", required: false, description: "Max memories to return (default: 5, max: 20)" },
-      { name: "category", type: "string", required: false, description: "Filter by category: rules, projects, references, stack" },
+      { name: "category", type: "string", required: false, description: "Filter by category: rules, projects, references, configs" },
       { name: "tags", type: "string[]", required: false, description: "Filter to memories matching all specified tags" },
-      { name: "optimize", type: "boolean", required: false, description: "If true, synthesizes results into a compact system-prompt list via Llama-3-8B" },
-      { name: "scope", type: "string", required: false, description: "Restrict to a specific team workspace key" },
+      { name: "mode", type: "string", required: false, description: "'fast' (default, zero-LLM) or 'deep' (Enterprise / priorityAI gated)" },
+      { name: "optimize", type: "boolean", required: false, description: "When true, returns formatted context string (deterministic in fast mode; synthesized in deep mode)" },
+      { name: "projectKey", type: "string", required: false, description: "Explicit workspace key (e.g. 'org:<uuid>' or 'team:<uuid>')" },
     ],
     returns: "Array of decrypted memory objects with similarity scores. If optimize: true, returns a synthesized string.",
     note: "Most frequently called tool in typical AI workflows. Use optimize: true at session start to efficiently prime the model's context window.",

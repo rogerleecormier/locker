@@ -14,33 +14,28 @@ export default function ConnectOAuth({ origin }: SectionProps) {
   const pkceSteps = [
     {
       step: "1",
-      title: "Generate code verifier",
-      text: "Client generates a cryptographically random code verifier (CSPRNG, 43–128 characters) using the Web Crypto API or equivalent.",
+      title: "Discover Protected Resource Metadata (RFC 9728)",
+      text: `MCP clients query ${origin}/.well-known/oauth-protected-resource (and /.well-known/oauth-authorization-server) powered by Better Auth 1.7 + @better-auth/mcp (metadataProfile: mcp-2026-07-28).`,
     },
     {
       step: "2",
-      title: "Derive code challenge",
-      text: "Client computes code_challenge = BASE64URL(SHA-256(verifier)). This is the S256 method — the only method Locker accepts.",
+      title: "Generate PKCE Code Verifier & Challenge",
+      text: "Client generates a CSPRNG code_verifier and computes code_challenge = BASE64URL(SHA-256(verifier)) (S256 only).",
     },
     {
       step: "3",
-      title: "Redirect to authorize endpoint",
-      text: `Client redirects the user to ${origin}/api/oauth/authorize with response_type=code, client_id, redirect_uri, code_challenge, code_challenge_method=S256, and scope=mcp.`,
+      title: "Authorize with Resource Indicator (RFC 8707)",
+      text: `Client redirects to ${origin}/api/auth/oauth2/authorize with resource=${origin}/api/mcp, code_challenge_method=S256, and MCP scopes (openid:mcp:recall, openid:mcp:commit, openid:mcp:update, openid:mcp:delete).`,
     },
     {
       step: "4",
-      title: "User authenticates and approves",
-      text: "Locker presents a login/consent screen. The user authenticates and grants access. Locker stores the hashed code challenge alongside the short-lived authorization code.",
+      title: "User Authenticates (Email or WorkOS SSO) & Consents",
+      text: "Locker authenticates the user and records consent. Enterprise orgs with enforced SSO route directly to WorkOS.",
     },
     {
       step: "5",
-      title: "Receive authorization code",
-      text: "Locker redirects back to the client's redirect_uri with an authorization code in the query string.",
-    },
-    {
-      step: "6",
-      title: "Exchange code for access token",
-      text: `Client POSTs the code and the original code verifier to ${origin}/api/oauth/token. Locker verifies that SHA-256(verifier) matches the stored challenge before issuing the access token.`,
+      title: "Exchange Code for Token & Live Team Enforcement",
+      text: `Client exchanges the code at ${origin}/api/auth/oauth2/token. On every /api/mcp call, Locker validates live organizationMembers and teamMembers rows—SCIM or admin removal blocks access immediately.`,
     },
   ];
 
@@ -55,22 +50,22 @@ export default function ConnectOAuth({ origin }: SectionProps) {
       <SubHeading>How OAuth PKCE works with Locker</SubHeading>
       <StepList items={pkceSteps} />
 
-      <SubHeading>Endpoints</SubHeading>
+      <SubHeading>OAuth 2.1 Discovery &amp; Endpoints (Better Auth 1.7 + @better-auth/mcp)</SubHeading>
       <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 28 }}>
         <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: 18 }}>
           <span style={{ fontSize: 11, color: "var(--accent)", textTransform: "uppercase", letterSpacing: "0.06em", fontWeight: 700, display: "block", marginBottom: 8 }}>
-            Authorization Endpoint
+            Protected Resource Metadata (RFC 9728)
           </span>
           <code style={{ display: "block", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "12px 14px", fontFamily: "monospace", fontSize: 12, color: "var(--text)", overflowX: "auto", whiteSpace: "nowrap" }}>
-            {origin}/api/oauth/authorize
+            {origin}/.well-known/oauth-protected-resource
           </code>
         </div>
         <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: 18 }}>
           <span style={{ fontSize: 11, color: "var(--accent)", textTransform: "uppercase", letterSpacing: "0.06em", fontWeight: 700, display: "block", marginBottom: 8 }}>
-            Token Endpoint
+            Authorization Server Metadata (RFC 8414)
           </span>
           <code style={{ display: "block", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "12px 14px", fontFamily: "monospace", fontSize: 12, color: "var(--text)", overflowX: "auto", whiteSpace: "nowrap" }}>
-            {origin}/api/oauth/token
+            {origin}/.well-known/oauth-authorization-server
           </code>
         </div>
       </div>
@@ -93,14 +88,16 @@ export default function ConnectOAuth({ origin }: SectionProps) {
         </Card>
       </div>
 
-      <SubHeading>Scopes</SubHeading>
+      <SubHeading>Scopes (Interactive OAuth 2.1 vs. CI/Service Tokens)</SubHeading>
       <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: 18, marginBottom: 28 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <code style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 10px", fontFamily: "monospace", fontSize: 12, color: "var(--accent)", flexShrink: 0 }}>mcp</code>
+          <code style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 6, padding: "4px 10px", fontFamily: "monospace", fontSize: 12, color: "var(--accent)", flexShrink: 0 }}>openid:mcp:*</code>
           <p style={{ color: "var(--text-muted)", fontSize: 13, margin: 0, lineHeight: 1.6 }}>
-            Full MCP tool access. This is currently the only scope. Scope-grained access is managed at
-            the token/ABAC level, not the OAuth scope level. Fine-grained category and tag restrictions
-            are configured on the resulting agent token after OAuth authorization completes.
+            Interactive MCP clients use granular OAuth 2.1 scopes (<code>openid:mcp:recall</code>,{" "}
+            <code>openid:mcp:commit</code>, <code>openid:mcp:update</code>,{" "}
+            <code>openid:mcp:delete</code>). Non-interactive CI/CD runners and{" "}
+            <code>/api/cicd/gatekeeper</code> use bitmask-scoped <code>lkr_</code> CI/Service
+            Bearer tokens.
           </p>
         </div>
       </div>

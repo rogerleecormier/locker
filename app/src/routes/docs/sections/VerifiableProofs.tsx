@@ -318,6 +318,22 @@ ROOT = SHA256(all_pairs_combined)`}
         </ul>
       </div>
 
+      <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: 20, marginBottom: 20 }}>
+        <h4 style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", margin: "0 0 12px 0" }}>
+          Stage 3.1: Client Vault Offboarding &amp; Cryptographic Wipe Certificates
+        </h4>
+        <p style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.6, margin: "0 0 10px 0" }}>
+          Available on Business, Business (Comp), and Enterprise tiers (<code>vaultOffboarding</code>)
+          under <strong>Team Space → Security</strong>. Offboarding executes in a deterministic sequence:
+        </p>
+        <ul style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.8, margin: 0, paddingLeft: 20 }}>
+          <li>Generates a final signed Merkle audit snapshot of all active rules, approvals, and gatekeeper decisions.</li>
+          <li>Requires explicit org-name + phrase confirmation and TOTP 2FA verification (when enabled).</li>
+          <li>Cryptographically shreds the vault DEK, purges the tenant Vectorize namespace, and deletes/purges tenant D1 data.</li>
+          <li>Issues a signed, printable JSON/HTML <strong>Wipe Certificate</strong> and records an immutable <code>control_audit_logs</code> entry.</li>
+        </ul>
+      </div>
+
       <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: 20 }}>
         <h4 style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", margin: "0 0 12px 0" }}>Technical Details</h4>
         <ul style={{ color: "var(--text-muted)", fontSize: 13, lineHeight: 1.8, margin: 0, paddingLeft: 20 }}>

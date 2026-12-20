@@ -15,6 +15,29 @@ function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [ssoLoading, setSsoLoading] = useState(false);
+
+  async function handleEnterpriseSso() {
+    if (!email.trim()) {
+      setError("Enter your work email above to sign in with Enterprise SSO.");
+      return;
+    }
+    setError("");
+    setSsoLoading(true);
+    try {
+      const res = await fetch(`/api/auth/workos/discover?email=${encodeURIComponent(email.trim())}`);
+      const data = (await res.json()) as { ssoAvailable?: boolean };
+      if (!data?.ssoAvailable) {
+        setError("No active Enterprise SSO configuration found for this email domain.");
+        return;
+      }
+      window.location.href = `/api/auth/workos/authorize?email=${encodeURIComponent(email.trim())}`;
+    } catch {
+      setError("Unable to initiate Enterprise SSO. Please try again.");
+    } finally {
+      setSsoLoading(false);
+    }
+  }
 
   async function handleDemoLogin() {
     setError("");
@@ -88,8 +111,22 @@ function LoginPage() {
 
           {error && <p style={styles.error}>{error}</p>}
 
-          <button type="submit" disabled={loading} style={styles.btn}>
+          <button type="submit" disabled={loading || ssoLoading} style={styles.btn}>
             {loading ? "Signing in…" : "Sign in"}
+          </button>
+          <button
+            type="button"
+            onClick={handleEnterpriseSso}
+            disabled={loading || ssoLoading || demoLoading}
+            style={{
+              ...styles.btn,
+              marginTop: 2,
+              background: "transparent",
+              border: "1px solid var(--border)",
+              color: "var(--text)",
+            }}
+          >
+            {ssoLoading ? "Redirecting to SSO…" : "Sign in with Enterprise SSO"}
           </button>
         </form>
 

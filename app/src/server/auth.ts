@@ -1,13 +1,16 @@
 import { betterAuth } from "better-auth";
-import type { BetterAuthOptions } from "better-auth";
+import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
-import { oauthProvider } from "@better-auth/oauth-provider";
+import { mcp } from "@better-auth/mcp";
+import { cimd } from "@better-auth/cimd";
+import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 import { jwt } from "better-auth/plugins";
 import * as schema from "~/db/schema";
 import type { CloudflareEnv } from "~/types/cloudflare";
 import { persistChunkedVectors } from "~/server/memory/_shared";
+import { workosSsoPlugin } from "~/server/workosSsoPlugin";
 
 // ── Enterprise SSO helpers ────────────────────────────────────────────────────
 
@@ -261,6 +264,29 @@ export async function seedNewUserMemory(
   }
 }
 
+// ── Workers-safe CIMD metadata fetch ──────────────────────────────────────────
+
+const PRIVATE_OR_LOCAL_HOST_RE =
+  /^(localhost|.*\.localhost|.*\.local|.*\.internal|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|\[::1?\]|\[fe80:.*\]|\[fc[0-9a-f]{2}:.*\]|\[fd[0-9a-f]{2}:.*\])$/i;
+
+/**
+ * Cloudflare Workers-compatible Client ID Metadata Document (CIMD) fetcher.
+ * Enforces HTTPS, blocks private/loopback/link-local hosts, and refuses redirects.
+ */
+export const fetchClientMetadataResource: ClientMetadataResourceFetch = async (input, init) => {
+  const url = typeof input === "string" || input instanceof URL ? new URL(input.toString()) : new URL(input.url);
+  if (url.protocol !== "https:") {
+    throw new Error(`CIMD metadata fetch requires HTTPS (got ${url.protocol})`);
+  }
+  if (PRIVATE_OR_LOCAL_HOST_RE.test(url.hostname)) {
+    throw new Error(`CIMD metadata fetch rejected private/local host: ${url.hostname}`);
+  }
+  return fetch(url.toString(), {
+    ...init,
+    redirect: "error",
+  });
+};
+
 // ── Auth instance factory ─────────────────────────────────────────────────────
 
 /**
@@ -274,7 +300,7 @@ export async function seedNewUserMemory(
  * config changes propagate without requiring an isolate restart.
  */
 export async function createAuth(env: CloudflareEnv) {
-  const cacheKey = `${env.BETTER_AUTH_SECRET}:${env.BETTER_AUTH_URL}:${env.CLAUDE_CLIENT_ID ?? ""}`;
+  const cacheKey = `${env.BETTER_AUTH_SECRET}:${env.BETTER_AUTH_URL}`;
   const now = Date.now();
   const cachedAt = authCacheTimestamps.get(cacheKey) ?? 0;
 
@@ -301,7 +327,10 @@ export async function createAuth(env: CloudflareEnv) {
         account: schema.accounts,
         verification: schema.verifications,
         jwks: schema.jwks,
+        oauthClientAssertion: schema.oauthClientAssertions,
         oauthClient: schema.oauthClients,
+        oauthResource: schema.oauthResources,
+        oauthClientResource: schema.oauthClientResources,
         oauthAccessToken: schema.oauthAccessTokensV2,
         oauthRefreshToken: schema.oauthRefreshTokens,
         oauthConsent: schema.oauthConsentsV2,
@@ -313,8 +342,9 @@ export async function createAuth(env: CloudflareEnv) {
     databaseHooks: {
       user: {
         create: {
-          after: async (user) => {
-            seedNewUserMemory(user.id, env).catch(() => {});
+          after: async () => {
+            // B2B onboarding provisions an isolated Client/Project Vault via /onboarding
+            // instead of seeding personal memories on signup.
           },
         },
       },
@@ -350,9 +380,10 @@ export async function createAuth(env: CloudflareEnv) {
           },
         },
       }),
-      oauthProvider({
+      mcp({
         loginPage: "/login",
         consentPage: "/oauth/consent",
+        resource: `${env.BETTER_AUTH_URL}/api/mcp`,
         scopes: [
           "openid",
           "profile",
@@ -365,12 +396,15 @@ export async function createAuth(env: CloudflareEnv) {
         ],
         allowDynamicClientRegistration: false,
         allowUnauthenticatedClientRegistration: false,
-        validAudiences: [env.BETTER_AUTH_URL, `${env.BETTER_AUTH_URL}/api/mcp`],
-        silenceWarnings: {
-          oauthAuthServerConfig: true,
-          openidConfig: true,
+        dpop: {
+          proofMaxAgeSeconds: 300,
         },
-      }),
+      }) as unknown as BetterAuthPlugin,
+      cimd({
+        fetchClientMetadataResource,
+        metadataProfile: "mcp-2026-07-28",
+      }) as unknown as BetterAuthPlugin,
+      workosSsoPlugin(env) as unknown as BetterAuthPlugin,
     ],
   });
 

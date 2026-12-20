@@ -2,29 +2,21 @@
  * Tests for src/server/setup.ts
  *
  * Coverage:
- *   ensureClaudeOAuthClient
- *     1. skips when CLAUDE_CLIENT_ID is absent
- *     2. creates a new row when none exists
- *     3. skips the UPDATE when existing row matches (the new read-before-write guard)
- *     4. updates when redirectUris differ
- *     5. updates when scopes differ
- *     6. updates when clientSecret differs
- *
  *   ensureDemoUser
- *     7.  skips when DEMO_EMAIL is absent
- *     8.  skips when DEMO_PASSWORD is absent
- *     9.  skips when user already exists
- *     10. creates user, plan, account, and memories when none exist
+ *     1. skips when DEMO_EMAIL is absent
+ *     2. skips when DEMO_PASSWORD is absent
+ *     3. skips when user already exists
+ *     4. creates user, plan, account, and memories when none exist
  *
  *   runSetup
- *     11. returns skipped/skipped when env vars are absent
- *     12. surfaces individual errors as skipped without crashing the orchestrator
+ *     5. returns skipped when env vars are absent
+ *     6. surfaces individual errors as skipped without crashing the orchestrator
  *
  * Run: npx vitest run src/server/setup.test.ts
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ensureClaudeOAuthClient, ensureDemoUser, runSetup } from "./setup";
+import { ensureDemoUser, runSetup } from "./setup";
 
 // ── Module mocks ──────────────────────────────────────────────────────────────
 
@@ -50,18 +42,6 @@ vi.mock("drizzle-orm/d1", () => ({
 }));
 
 // ── DB mock factory ───────────────────────────────────────────────────────────
-
-const EXPECTED_REDIRECT_URIS = JSON.stringify(["https://claude.ai/api/mcp/auth_callback"]);
-const EXPECTED_SCOPES = JSON.stringify([
-  "openid",
-  "profile",
-  "email",
-  "offline_access",
-  "openid:mcp:recall",
-  "openid:mcp:commit",
-  "openid:mcp:update",
-  "openid:mcp:delete",
-]);
 
 function makeMockDb(opts: {
   existing: Record<string, unknown> | null;
@@ -106,118 +86,6 @@ function makeBaseEnv(overrides: Record<string, unknown> = {}): any {
     ...overrides,
   };
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// ensureClaudeOAuthClient
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("ensureClaudeOAuthClient", () => {
-  it("returns skipped when CLAUDE_CLIENT_ID is absent", async () => {
-    const db = makeMockDb({ existing: null });
-    const env = makeBaseEnv({ CLAUDE_CLIENT_ID: undefined });
-    const result = await ensureClaudeOAuthClient(db, env);
-    expect(result).toEqual({ status: "skipped" });
-    expect(db.query.oauthClients.findFirst).not.toHaveBeenCalled();
-  });
-
-  it("inserts and returns created when no existing row", async () => {
-    const insertValues = vi.fn().mockResolvedValue(undefined);
-    const insertMock = vi.fn().mockReturnValue({ values: insertValues });
-    const db = makeMockDb({ existing: null, insertFn: insertMock });
-    const env = makeBaseEnv();
-
-    const result = await ensureClaudeOAuthClient(db, env);
-
-    expect(result).toEqual({ status: "created" });
-    expect(insertMock).toHaveBeenCalledOnce();
-    expect(insertValues).toHaveBeenCalledOnce();
-    const inserted = insertValues.mock.calls[0][0];
-    expect(inserted.clientId).toBe("test-client-id");
-    expect(inserted.redirectUris).toBe(EXPECTED_REDIRECT_URIS);
-    expect(inserted.scopes).toBe(EXPECTED_SCOPES);
-  });
-
-  it("returns skipped WITHOUT updating when existing row is identical", async () => {
-    const existingRow = {
-      clientId: "test-client-id",
-      clientSecret: null,
-      redirectUris: EXPECTED_REDIRECT_URIS,
-      scopes: EXPECTED_SCOPES,
-    };
-    const updateMock = vi.fn();
-    const db = makeMockDb({ existing: existingRow, updateFn: updateMock });
-    const env = makeBaseEnv({ CLAUDE_CLIENT_SECRET: null });
-
-    const result = await ensureClaudeOAuthClient(db, env);
-
-    expect(result).toEqual({ status: "skipped" });
-    expect(updateMock).not.toHaveBeenCalled();
-  });
-
-  it("updates and returns updated when redirectUris differ", async () => {
-    const existingRow = {
-      clientId: "test-client-id",
-      clientSecret: null,
-      redirectUris: JSON.stringify(["https://old.example.com/callback"]),
-      scopes: EXPECTED_SCOPES,
-    };
-    const updateWhere = vi.fn().mockResolvedValue(undefined);
-    const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
-    const updateMock = vi.fn().mockReturnValue({ set: updateSet });
-    const db = makeMockDb({ existing: existingRow, updateFn: updateMock });
-    const env = makeBaseEnv({ CLAUDE_CLIENT_SECRET: null });
-
-    const result = await ensureClaudeOAuthClient(db, env);
-
-    expect(result).toEqual({ status: "updated" });
-    expect(updateMock).toHaveBeenCalledOnce();
-    expect(updateSet).toHaveBeenCalledOnce();
-    const setArg = updateSet.mock.calls[0][0];
-    expect(setArg.redirectUris).toBe(EXPECTED_REDIRECT_URIS);
-  });
-
-  it("updates and returns updated when scopes differ", async () => {
-    const existingRow = {
-      clientId: "test-client-id",
-      clientSecret: null,
-      redirectUris: EXPECTED_REDIRECT_URIS,
-      scopes: JSON.stringify(["openid"]),
-    };
-    const updateWhere = vi.fn().mockResolvedValue(undefined);
-    const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
-    const updateMock = vi.fn().mockReturnValue({ set: updateSet });
-    const db = makeMockDb({ existing: existingRow, updateFn: updateMock });
-    const env = makeBaseEnv({ CLAUDE_CLIENT_SECRET: null });
-
-    const result = await ensureClaudeOAuthClient(db, env);
-
-    expect(result).toEqual({ status: "updated" });
-    expect(updateMock).toHaveBeenCalledOnce();
-    const setArg = updateSet.mock.calls[0][0];
-    expect(setArg.scopes).toBe(EXPECTED_SCOPES);
-  });
-
-  it("updates and returns updated when clientSecret differs", async () => {
-    const existingRow = {
-      clientId: "test-client-id",
-      clientSecret: "old-secret",
-      redirectUris: EXPECTED_REDIRECT_URIS,
-      scopes: EXPECTED_SCOPES,
-    };
-    const updateWhere = vi.fn().mockResolvedValue(undefined);
-    const updateSet = vi.fn().mockReturnValue({ where: updateWhere });
-    const updateMock = vi.fn().mockReturnValue({ set: updateSet });
-    const db = makeMockDb({ existing: existingRow, updateFn: updateMock });
-    const env = makeBaseEnv({ CLAUDE_CLIENT_SECRET: "new-secret" });
-
-    const result = await ensureClaudeOAuthClient(db, env);
-
-    expect(result).toEqual({ status: "updated" });
-    expect(updateMock).toHaveBeenCalledOnce();
-    const setArg = updateSet.mock.calls[0][0];
-    expect(setArg.clientSecret).toBe("new-secret");
-  });
-});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ensureDemoUser
@@ -306,17 +174,15 @@ describe("runSetup", () => {
     });
 
     const result = await runSetup(env);
-    expect(result.claudeOAuthClient).toEqual({ status: "skipped" });
     expect(result.demoUser).toEqual({ status: "skipped" });
   });
 
   it("surfaces individual task errors as skipped without crashing", async () => {
     const { drizzle } = await import("drizzle-orm/d1");
-    // Make the db throw on oauthClients.findFirst
+    // Make the db throw on users.findFirst
     const badDb = {
       query: {
-        oauthClients: { findFirst: vi.fn().mockRejectedValue(new Error("D1 connection failed")) },
-        users: { findFirst: vi.fn().mockResolvedValue({ id: "existing" }) },
+        users: { findFirst: vi.fn().mockRejectedValue(new Error("D1 connection failed")) },
       },
       insert: vi.fn(),
       update: vi.fn(),
@@ -324,15 +190,11 @@ describe("runSetup", () => {
     vi.mocked(drizzle).mockReturnValue(badDb);
 
     const env = makeBaseEnv({
-      CLAUDE_CLIENT_ID: "some-id",
       DEMO_EMAIL: "demo@example.com",
       DEMO_PASSWORD: "pw",
     });
 
     const result = await runSetup(env);
-    // OAuth task threw → surfaced as skipped
-    expect(result.claudeOAuthClient).toEqual({ status: "skipped" });
-    // Demo user task: existing user → skipped normally
     expect(result.demoUser).toEqual({ status: "skipped" });
   });
 });

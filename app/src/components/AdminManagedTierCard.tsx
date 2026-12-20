@@ -24,7 +24,7 @@ export function AdminManagedTierCard({ orgId, orgName }: AdminManagedTierCardPro
 
       {!isProvisioned ? (
         <div style={{ padding: "12px", background: "rgba(59,130,246,0.1)", border: "1px solid rgba(59,130,246,0.3)", borderRadius: 8, color: "var(--text-muted)", fontSize: 12 }}>
-          This organization has not been provisioned as a managed tier. Provisioning occurs automatically on successful Paddle checkout.
+          This organization has not been provisioned as a managed tier. Provisioning occurs automatically on successful Stripe checkout.
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>

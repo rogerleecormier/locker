@@ -2,14 +2,13 @@
  * Tests for src/lib/plans.ts
  *
  * Coverage:
- *   1. PLANS shape — every plan has required keys and self-consistent values
- *   2. resolvePlan — known strings map correctly, unknowns fall back to "free"
+ *   1. PLANS shape — every plan has required keys, per-seat pricing, and limits
+ *   2. resolvePlan — canonical and legacy strings map correctly, unknowns fall back to "sandbox"
  *   3. planAtLeast — ordering correctness across all plan pairs
- *   4. planHasFeature — spot-checks against the defined feature matrix
- *   5. getPlanLimits — returns the correct limit object per plan
- *   6. isBusinessOrAbove — correct set membership
- *   7. isStripeBilled — only billed plans return true
- *   8. PLAN_ORDER / SELF_SERVE_PLAN_ORDER — shape and content
+ *   4. planHasFeature — tier boundaries for Sandbox, Team / Agency Core, Scale / Compliance, Enterprise BYOC
+ *   5. getPlanLimits / getAuditRetentionDays / getPlanSeatPrice
+ *   6. isTeamOrAbove / isScaleOrAbove / isStripeBilled / isEnterpriseByocLicensed
+ *   7. PLAN_ORDER / SELF_SERVE_PLAN_ORDER
  *
  * Run: npx vitest run src/lib/plans.test.ts
  */
@@ -23,274 +22,165 @@ import {
   planAtLeast,
   planHasFeature,
   getPlanLimits,
+  getAuditRetentionDays,
+  getPlanSeatPrice,
+  getRequiredPlanForFeature,
+  isTeamOrAbove,
   isBusinessOrAbove,
+  isScaleOrAbove,
   isStripeBilled,
+  isEnterpriseByocLicensed,
   type PlanId,
 } from "./plans";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 1: PLANS shape
-// ─────────────────────────────────────────────────────────────────────────────
-
 describe("PLANS", () => {
-  const planIds: PlanId[] = ["free", "business", "business_comp", "enterprise"];
+  const planIds: PlanId[] = ["sandbox", "team", "team_comp", "scale", "enterprise"];
 
-  it("defines all four plan ids", () => {
+  it("defines all five plan ids", () => {
     for (const id of planIds) {
       expect(PLANS[id]).toBeDefined();
-    }
-  });
-
-  it("each plan id matches its record key", () => {
-    for (const id of planIds) {
       expect(PLANS[id].id).toBe(id);
-    }
-  });
-
-  it("each plan has a non-empty label and price", () => {
-    for (const id of planIds) {
       expect(PLANS[id].label.length).toBeGreaterThan(0);
       expect(PLANS[id].price.length).toBeGreaterThan(0);
     }
   });
 
-  it("all limit fields are non-negative numbers or Infinity", () => {
-    const limitKeys = [
-      "maxMemories", "maxMonthlyRecalls", "maxMonthlyCommits",
-      "maxMonthlyTokens", "maxApiTokens", "maxOrgMembers",
-      "maxTeams", "maxTeamMembers",
-    ] as const;
-    for (const id of planIds) {
-      for (const key of limitKeys) {
-        const val = PLANS[id].limits[key];
-        expect(typeof val).toBe("number");
-        expect(val >= 0 || val === Infinity).toBe(true);
-      }
-    }
+  it("has expected monthly and annual per-seat prices", () => {
+    expect(getPlanSeatPrice("sandbox", "monthly")).toBe(0);
+    expect(getPlanSeatPrice("sandbox", "annual")).toBe(0);
+    expect(getPlanSeatPrice("team", "monthly")).toBe(29);
+    expect(getPlanSeatPrice("team", "annual")).toBe(24);
+    expect(getPlanSeatPrice("scale", "monthly")).toBe(59);
+    expect(getPlanSeatPrice("scale", "annual")).toBe(49);
+    expect(getPlanSeatPrice("enterprise", "monthly")).toBeNull();
+    expect(getPlanSeatPrice("enterprise", "annual")).toBeNull();
   });
 
-  it("all feature flags are booleans", () => {
-    const featureKeys = [
-      "organizations", "teams", "sharedVault", "auditLogs",
-      "usageAnalytics", "bulkExport", "priorityAI",
-      "customProjectKeys", "crossWorkspaceSearch",
-    ] as const;
-    for (const id of planIds) {
-      for (const key of featureKeys) {
-        expect(typeof PLANS[id].features[key]).toBe("boolean");
-      }
-    }
+  it("enforces Sandbox limits (1 vault, max 2 users, 7-day audit retention)", () => {
+    expect(PLANS.sandbox.limits.maxVaults).toBe(1);
+    expect(PLANS.sandbox.limits.maxOrgMembers).toBe(2);
+    expect(PLANS.sandbox.limits.auditRetentionDays).toBe(7);
+    expect(PLANS.sandbox.features.semanticSearch).toBe(true);
+    expect(PLANS.sandbox.features.cliTool).toBe(true);
+    expect(PLANS.sandbox.features.basicDlp).toBe(true);
+    expect(PLANS.sandbox.features.isolatedClientVaults).toBe(false);
+    expect(PLANS.sandbox.features.webhooks).toBe(false);
+    expect(PLANS.sandbox.features.prGatekeeper).toBe(false);
   });
 
-  it("free plan has no organizations, teams, or sharedVault", () => {
-    expect(PLANS.free.features.organizations).toBe(false);
-    expect(PLANS.free.features.teams).toBe(false);
-    expect(PLANS.free.features.sharedVault).toBe(false);
+  it("enforces Team / Agency Core packaging (unlimited vaults/seats, 90-day audit retention)", () => {
+    expect(PLANS.team.limits.maxVaults).toBe(Infinity);
+    expect(PLANS.team.limits.maxOrgMembers).toBe(Infinity);
+    expect(PLANS.team.limits.auditRetentionDays).toBe(90);
+    expect(PLANS.team.features.isolatedClientVaults).toBe(true);
+    expect(PLANS.team.features.cascadeInvalidation).toBe(true);
+    expect(PLANS.team.features.recommendationQueue).toBe(true);
+    expect(PLANS.team.features.webhooks).toBe(true);
+    expect(PLANS.team.features.prGatekeeper).toBe(true);
+    expect(PLANS.team.features.enterpriseSSO).toBe(false);
+    expect(PLANS.team.features.scimProvisioning).toBe(false);
+    expect(PLANS.team.features.deepRecall70B).toBe(false);
   });
 
-  it("free plan org/team limits are 0", () => {
-    expect(PLANS.free.limits.maxOrgMembers).toBe(0);
-    expect(PLANS.free.limits.maxTeams).toBe(0);
-    expect(PLANS.free.limits.maxTeamMembers).toBe(0);
+  it("team and team_comp have identical limits and features", () => {
+    expect(PLANS.team.limits).toEqual(PLANS.team_comp.limits);
+    expect(PLANS.team.features).toEqual(PLANS.team_comp.features);
   });
 
-  it("enterprise plan has all limits as Infinity", () => {
-    const limits = PLANS.enterprise.limits;
-    for (const val of Object.values(limits)) {
+  it("enforces Scale / Compliance packaging (SSO, SCIM, Merkle, Wipe Certs, ABAC, SIEM, 70B)", () => {
+    expect(PLANS.scale.limits.auditRetentionDays).toBe(365);
+    expect(PLANS.scale.features.enterpriseSSO).toBe(true);
+    expect(PLANS.scale.features.scimProvisioning).toBe(true);
+    expect(PLANS.scale.features.merkleAuditSnapshots).toBe(true);
+    expect(PLANS.scale.features.wipeCertificates).toBe(true);
+    expect(PLANS.scale.features.vaultOffboarding).toBe(true);
+    expect(PLANS.scale.features.customAbacPolicies).toBe(true);
+    expect(PLANS.scale.features.siemExport).toBe(true);
+    expect(PLANS.scale.features.deepRecall70B).toBe(true);
+    expect(PLANS.scale.features.priorityAI).toBe(true);
+    expect(PLANS.scale.features.byocSelfHosted).toBe(false);
+  });
+
+  it("enterprise plan has all limits as Infinity and all features enabled", () => {
+    for (const val of Object.values(PLANS.enterprise.limits)) {
       expect(val).toBe(Infinity);
     }
-  });
-
-  it("enterprise plan has all features enabled", () => {
-    const features = PLANS.enterprise.features;
-    for (const val of Object.values(features)) {
+    for (const val of Object.values(PLANS.enterprise.features)) {
       expect(val).toBe(true);
     }
   });
-
-  it("business and business_comp have identical limits and features", () => {
-    expect(PLANS.business.limits).toEqual(PLANS.business_comp.limits);
-    expect(PLANS.business.features).toEqual(PLANS.business_comp.features);
-  });
-
-  it("priorityAI is only true for enterprise", () => {
-    expect(PLANS.free.features.priorityAI).toBe(false);
-    expect(PLANS.business.features.priorityAI).toBe(false);
-    expect(PLANS.business_comp.features.priorityAI).toBe(false);
-    expect(PLANS.enterprise.features.priorityAI).toBe(true);
-  });
-
-  it("bulkExport is true for all plans", () => {
-    for (const id of planIds) {
-      expect(PLANS[id].features.bulkExport).toBe(true);
-    }
-  });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 2: resolvePlan
-// ─────────────────────────────────────────────────────────────────────────────
 
 describe("resolvePlan", () => {
-  it("returns 'business' for 'business'", () => {
-    expect(resolvePlan("business")).toBe("business");
-  });
-
-  it("returns 'business_comp' for 'business_comp'", () => {
-    expect(resolvePlan("business_comp")).toBe("business_comp");
-  });
-
-  it("returns 'enterprise' for 'enterprise'", () => {
+  it("maps canonical and legacy plan strings", () => {
+    expect(resolvePlan("sandbox")).toBe("sandbox");
+    expect(resolvePlan("free")).toBe("sandbox");
+    expect(resolvePlan("team")).toBe("team");
+    expect(resolvePlan("business")).toBe("team");
+    expect(resolvePlan("agency")).toBe("team");
+    expect(resolvePlan("team_comp")).toBe("team_comp");
+    expect(resolvePlan("business_comp")).toBe("team_comp");
+    expect(resolvePlan("scale")).toBe("scale");
     expect(resolvePlan("enterprise")).toBe("enterprise");
-  });
-
-  it("returns 'free' for null", () => {
-    expect(resolvePlan(null)).toBe("free");
-  });
-
-  it("returns 'free' for undefined", () => {
-    expect(resolvePlan(undefined)).toBe("free");
-  });
-
-  it("returns 'free' for an empty string", () => {
-    expect(resolvePlan("")).toBe("free");
-  });
-
-  it("returns 'free' for an unrecognised string", () => {
-    expect(resolvePlan("pro")).toBe("free");
-    expect(resolvePlan("BUSINESS")).toBe("free"); // case-sensitive
-    expect(resolvePlan("premium")).toBe("free");
+    expect(resolvePlan("byoc")).toBe("enterprise");
+    expect(resolvePlan(null)).toBe("sandbox");
+    expect(resolvePlan(undefined)).toBe("sandbox");
+    expect(resolvePlan("unknown")).toBe("sandbox");
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 3: planAtLeast
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("planAtLeast", () => {
-  it("free >= free", () => expect(planAtLeast("free", "free")).toBe(true));
-  it("business >= free", () => expect(planAtLeast("business", "free")).toBe(true));
-  it("business >= business", () => expect(planAtLeast("business", "business")).toBe(true));
-  it("enterprise >= business", () => expect(planAtLeast("enterprise", "business")).toBe(true));
-  it("enterprise >= enterprise", () => expect(planAtLeast("enterprise", "enterprise")).toBe(true));
-
-  it("free is NOT >= business", () => expect(planAtLeast("free", "business")).toBe(false));
-  it("free is NOT >= enterprise", () => expect(planAtLeast("free", "enterprise")).toBe(false));
-  it("business is NOT >= enterprise", () => expect(planAtLeast("business", "enterprise")).toBe(false));
-
-  it("business_comp >= free", () => expect(planAtLeast("business_comp", "free")).toBe(true));
-  it("enterprise >= business_comp", () => expect(planAtLeast("enterprise", "business_comp")).toBe(true));
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 4: planHasFeature
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("planHasFeature", () => {
-  it("free plan does not have organizations", () => {
-    expect(planHasFeature("free", "organizations")).toBe(false);
-  });
-
-  it("business plan has organizations", () => {
-    expect(planHasFeature("business", "organizations")).toBe(true);
-  });
-
-  it("business_comp plan has sharedVault", () => {
-    expect(planHasFeature("business_comp", "sharedVault")).toBe(true);
-  });
-
-  it("enterprise has priorityAI, business does not", () => {
-    expect(planHasFeature("enterprise", "priorityAI")).toBe(true);
-    expect(planHasFeature("business", "priorityAI")).toBe(false);
-  });
-
-  it("all plans have bulkExport", () => {
-    for (const id of ["free", "business", "business_comp", "enterprise"] as PlanId[]) {
-      expect(planHasFeature(id, "bulkExport")).toBe(true);
+describe("planAtLeast & helpers", () => {
+  it("orders plans monotonically", () => {
+    for (let i = 0; i < PLAN_ORDER.length; i++) {
+      for (let j = 0; j < PLAN_ORDER.length; j++) {
+        expect(planAtLeast(PLAN_ORDER[i], PLAN_ORDER[j])).toBe(i >= j);
+      }
     }
   });
-});
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 5: getPlanLimits
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("getPlanLimits", () => {
-  it("returns the exact limits object for free", () => {
-    expect(getPlanLimits("free")).toBe(PLANS.free.limits);
+  it("returns required plan for gated features", () => {
+    expect(getRequiredPlanForFeature("basicDlp")).toBe("sandbox");
+    expect(getRequiredPlanForFeature("webhooks")).toBe("team");
+    expect(getRequiredPlanForFeature("prGatekeeper")).toBe("team");
+    expect(getRequiredPlanForFeature("scimProvisioning")).toBe("scale");
+    expect(getRequiredPlanForFeature("wipeCertificates")).toBe("scale");
+    expect(getRequiredPlanForFeature("deepRecall70B")).toBe("scale");
+    expect(getRequiredPlanForFeature("byocSelfHosted")).toBe("enterprise");
   });
 
-  it("free maxMemories is 500", () => {
-    expect(getPlanLimits("free").maxMemories).toBe(500);
+  it("checks isTeamOrAbove, isScaleOrAbove, and isStripeBilled", () => {
+    expect(isTeamOrAbove("sandbox")).toBe(false);
+    expect(isTeamOrAbove("team")).toBe(true);
+    expect(isBusinessOrAbove("team_comp")).toBe(true);
+    expect(isScaleOrAbove("team")).toBe(false);
+    expect(isScaleOrAbove("scale")).toBe(true);
+    expect(isScaleOrAbove("enterprise")).toBe(true);
+
+    expect(isStripeBilled("sandbox")).toBe(false);
+    expect(isStripeBilled("team")).toBe(true);
+    expect(isStripeBilled("team_comp")).toBe(false);
+    expect(isStripeBilled("scale")).toBe(true);
+    expect(isStripeBilled("enterprise")).toBe(false);
   });
 
-  it("free maxApiTokens is 3", () => {
-    expect(getPlanLimits("free").maxApiTokens).toBe(3);
+  it("checks getPlanLimits and getAuditRetentionDays", () => {
+    expect(getPlanLimits("sandbox").maxVaults).toBe(1);
+    expect(getAuditRetentionDays("sandbox")).toBe(7);
+    expect(getAuditRetentionDays("team")).toBe(90);
+    expect(getAuditRetentionDays("scale")).toBe(365);
+    expect(getAuditRetentionDays("enterprise")).toBe(Infinity);
   });
 
-  it("business maxMemories is 10000", () => {
-    expect(getPlanLimits("business").maxMemories).toBe(10000);
+  it("checks isEnterpriseByocLicensed", () => {
+    expect(isEnterpriseByocLicensed(undefined)).toBe(false);
+    expect(isEnterpriseByocLicensed({ ENTERPRISE_BYOC_LICENSE: "" })).toBe(false);
+    expect(isEnterpriseByocLicensed({ ENTERPRISE_BYOC_LICENSE: "false" })).toBe(false);
+    expect(isEnterpriseByocLicensed({ ENTERPRISE_BYOC_LICENSE: "0" })).toBe(false);
+    expect(isEnterpriseByocLicensed({ ENTERPRISE_BYOC_LICENSE: "fsl-1.1-ent-key" })).toBe(true);
   });
 
-  it("enterprise all limits are Infinity", () => {
-    const limits = getPlanLimits("enterprise");
-    for (const val of Object.values(limits)) {
-      expect(val).toBe(Infinity);
-    }
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 6: isBusinessOrAbove
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("isBusinessOrAbove", () => {
-  it("returns false for free", () => expect(isBusinessOrAbove("free")).toBe(false));
-  it("returns true for business", () => expect(isBusinessOrAbove("business")).toBe(true));
-  it("returns true for business_comp", () => expect(isBusinessOrAbove("business_comp")).toBe(true));
-  it("returns true for enterprise", () => expect(isBusinessOrAbove("enterprise")).toBe(true));
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 7: isStripeBilled
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("isStripeBilled", () => {
-  it("returns false for free", () => expect(isStripeBilled("free")).toBe(false));
-  it("returns true for business", () => expect(isStripeBilled("business")).toBe(true));
-  it("returns false for business_comp (comp is not billed)", () => expect(isStripeBilled("business_comp")).toBe(false));
-  it("returns true for enterprise", () => expect(isStripeBilled("enterprise")).toBe(true));
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 8: PLAN_ORDER / SELF_SERVE_PLAN_ORDER
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe("PLAN_ORDER", () => {
-  it("contains all four plan ids", () => {
-    expect(PLAN_ORDER).toContain("free");
-    expect(PLAN_ORDER).toContain("business");
-    expect(PLAN_ORDER).toContain("business_comp");
-    expect(PLAN_ORDER).toContain("enterprise");
-  });
-
-  it("free comes before business", () => {
-    expect(PLAN_ORDER.indexOf("free")).toBeLessThan(PLAN_ORDER.indexOf("business"));
-  });
-
-  it("business comes before enterprise", () => {
-    expect(PLAN_ORDER.indexOf("business")).toBeLessThan(PLAN_ORDER.indexOf("enterprise"));
-  });
-});
-
-describe("SELF_SERVE_PLAN_ORDER", () => {
-  it("does not include business_comp", () => {
-    expect(SELF_SERVE_PLAN_ORDER).not.toContain("business_comp");
-  });
-
-  it("includes free, business, and enterprise", () => {
-    expect(SELF_SERVE_PLAN_ORDER).toContain("free");
-    expect(SELF_SERVE_PLAN_ORDER).toContain("business");
-    expect(SELF_SERVE_PLAN_ORDER).toContain("enterprise");
+  it("SELF_SERVE_PLAN_ORDER excludes team_comp", () => {
+    expect(SELF_SERVE_PLAN_ORDER).toEqual(["sandbox", "team", "scale", "enterprise"]);
+    expect(planHasFeature("team", "webhooks")).toBe(true);
   });
 });

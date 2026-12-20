@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 // ── Control-Plane Drizzle Schema (CONTROL_DB) ────────────────────────────────
 // Houses global identity, Better Auth sessions, OAuth 2.1 tokens, org topology,
@@ -87,22 +87,32 @@ export const jwks = sqliteTable("jwks", {
   id: text("id").primaryKey(),
   publicKey: text("publicKey").notNull(),
   privateKey: text("privateKey").notNull(),
+  alg: text("alg"),
+  crv: text("crv"),
   createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
   expiresAt: integer("expiresAt", { mode: "timestamp_ms" }),
+});
+
+export const oauthClientAssertions = sqliteTable("oauthClientAssertion", {
+  id: text("id").primaryKey(),
+  expiresAt: integer("expiresAt", { mode: "timestamp_ms" }).notNull(),
 });
 
 export const oauthClients = sqliteTable("oauthClient", {
   id: text("id").primaryKey(),
   clientId: text("clientId").notNull().unique(),
   clientSecret: text("clientSecret"),
+  clientDiscoveryId: text("clientDiscoveryId"),
   name: text("name"),
   disabled: integer("disabled", { mode: "boolean" }).default(false),
   skipConsent: integer("skipConsent", { mode: "boolean" }),
   redirectUris: text("redirectUris").notNull(),
   scopes: text("scopes"),
+  clientCredentialsScopes: text("clientCredentialsScopes"),
   public: integer("public", { mode: "boolean" }),
   type: text("type"),
   requirePKCE: integer("requirePKCE", { mode: "boolean" }),
+  dpopBoundAccessTokens: integer("dpopBoundAccessTokens", { mode: "boolean" }).default(false),
   userId: text("userId").references(() => users.id, { onDelete: "cascade" }),
   referenceId: text("referenceId"),
   metadata: text("metadata"),
@@ -114,15 +124,48 @@ export const oauthClients = sqliteTable("oauthClient", {
   softwareVersion: text("softwareVersion"),
   softwareStatement: text("softwareStatement"),
   tokenEndpointAuthMethod: text("tokenEndpointAuthMethod"),
+  applicationType: text("applicationType"),
+  jwks: text("jwks"),
+  jwksUri: text("jwksUri"),
   grantTypes: text("grantTypes"),
   responseTypes: text("responseTypes"),
   contacts: text("contacts"),
   postLogoutRedirectUris: text("postLogoutRedirectUris"),
+  backchannelLogoutUri: text("backchannelLogoutUri"),
+  backchannelLogoutSessionRequired: integer("backchannelLogoutSessionRequired", { mode: "boolean" }),
   enableEndSession: integer("enableEndSession", { mode: "boolean" }),
   subjectType: text("subjectType"),
   createdAt: integer("createdAt", { mode: "timestamp_ms" }),
   updatedAt: integer("updatedAt", { mode: "timestamp_ms" }),
 });
+
+export const oauthResources = sqliteTable("oauthResource", {
+  id: text("id").primaryKey(),
+  identifier: text("identifier").notNull().unique(),
+  name: text("name").notNull(),
+  accessTokenTtl: integer("accessTokenTtl"),
+  refreshTokenTtl: integer("refreshTokenTtl"),
+  signingAlgorithm: text("signingAlgorithm"),
+  signingKeyId: text("signingKeyId"),
+  allowedScopes: text("allowedScopes"),
+  customClaims: text("customClaims"),
+  dpopBoundAccessTokensRequired: integer("dpopBoundAccessTokensRequired", { mode: "boolean" }).default(false),
+  disabled: integer("disabled", { mode: "boolean" }).default(false),
+  createdAt: integer("createdAt", { mode: "timestamp_ms" }),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }),
+  policyVersion: integer("policyVersion").default(1),
+  metadata: text("metadata"),
+});
+
+export const oauthClientResources = sqliteTable("oauthClientResource", {
+  id: text("id").primaryKey(),
+  clientId: text("clientId").notNull().references(() => oauthClients.clientId, { onDelete: "cascade" }),
+  resourceId: text("resourceId").notNull().references(() => oauthResources.identifier, { onDelete: "cascade" }),
+  metadata: text("metadata"),
+  createdAt: integer("createdAt", { mode: "timestamp_ms" }),
+}, (t) => [
+  uniqueIndex("idx_oauth_client_resource_pair").on(t.clientId, t.resourceId),
+]);
 
 export const oauthAccessTokensV2 = sqliteTable("oauthAccessTokenV2", {
   id: text("id").primaryKey(),
@@ -131,9 +174,14 @@ export const oauthAccessTokensV2 = sqliteTable("oauthAccessTokenV2", {
   sessionId: text("sessionId"),
   userId: text("userId").references(() => users.id, { onDelete: "cascade" }),
   referenceId: text("referenceId"),
+  authorizationCodeId: text("authorizationCodeId"),
+  resources: text("resources"),
+  requestedUserInfoClaims: text("requestedUserInfoClaims"),
   refreshId: text("refreshId"),
   expiresAt: integer("expiresAt", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("createdAt", { mode: "timestamp_ms" }),
+  revoked: integer("revoked", { mode: "timestamp_ms" }),
+  confirmation: text("confirmation"),
   scopes: text("scopes").notNull(),
 });
 
@@ -144,10 +192,17 @@ export const oauthRefreshTokens = sqliteTable("oauthRefreshToken", {
   sessionId: text("sessionId"),
   userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   referenceId: text("referenceId"),
+  authorizationCodeId: text("authorizationCodeId"),
+  resources: text("resources"),
+  requestedUserInfoClaims: text("requestedUserInfoClaims"),
   expiresAt: integer("expiresAt", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("createdAt", { mode: "timestamp_ms" }),
   revoked: integer("revoked", { mode: "timestamp_ms" }),
+  rotatedAt: integer("rotatedAt", { mode: "timestamp_ms" }),
+  rotationReplayResponse: text("rotationReplayResponse"),
+  rotationReplayExpiresAt: integer("rotationReplayExpiresAt", { mode: "timestamp_ms" }),
   authTime: integer("authTime", { mode: "timestamp_ms" }),
+  confirmation: text("confirmation"),
   scopes: text("scopes").notNull(),
 });
 
@@ -156,6 +211,8 @@ export const oauthConsentsV2 = sqliteTable("oauthConsentV2", {
   clientId: text("clientId").notNull(),
   userId: text("userId").references(() => users.id, { onDelete: "cascade" }),
   referenceId: text("referenceId"),
+  resources: text("resources"),
+  requestedUserInfoClaims: text("requestedUserInfoClaims"),
   scopes: text("scopes").notNull(),
   createdAt: integer("createdAt", { mode: "timestamp_ms" }),
   updatedAt: integer("updatedAt", { mode: "timestamp_ms" }),
@@ -166,7 +223,7 @@ export const oauthConsentsV2 = sqliteTable("oauthConsentV2", {
 export const organizations = sqliteTable("organizations", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
-  plan: text("plan", { enum: ["free", "business", "business_comp", "enterprise"] }).notNull().default("free"),
+  plan: text("plan", { enum: ["sandbox", "team", "team_comp", "scale", "enterprise", "free", "business", "business_comp"] }).notNull().default("sandbox"),
   settings: text("settings").notNull().default("{}"),
   billingCustomerId: text("billingCustomerId"),
   billingSubscriptionId: text("billingSubscriptionId"),
@@ -211,7 +268,7 @@ export const invitations = sqliteTable("invitations", {
 export const ssoConfigs = sqliteTable("sso_configs", {
   id: text("id").primaryKey(),
   orgId: text("orgId").notNull().unique().references(() => organizations.id, { onDelete: "cascade" }),
-  provider: text("provider", { enum: ["saml", "oidc"] }).notNull(),
+  provider: text("provider", { enum: ["saml", "oidc", "workos"] }).notNull(),
   idpEntityId: text("idpEntityId"),
   idpSsoUrl: text("idpSsoUrl"),
   idpCert: text("idpCert"),
@@ -220,12 +277,58 @@ export const ssoConfigs = sqliteTable("sso_configs", {
   clientId: text("clientId"),
   clientSecret: text("clientSecret"),
   attributeMap: text("attributeMap"),
+  workosOrganizationId: text("workos_organization_id"),
+  workosConnectionId: text("workos_connection_id"),
+  workosDirectoryId: text("workos_directory_id"),
+  scimEnabled: integer("scim_enabled", { mode: "boolean" }).notNull().default(false),
+  scimRootGroupId: text("scim_root_group_id"),
+  scimGroupMapping: text("scim_group_mapping"),
   isActive: integer("isActive", { mode: "boolean" }).notNull().default(false),
   enforced: integer("enforced", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("createdAt").notNull(),
   updatedAt: integer("updatedAt").notNull(),
 }, (t) => [
   index("idx_sso_configs_org").on(t.orgId),
+  index("idx_sso_configs_workos_org").on(t.workosOrganizationId),
+]);
+
+export const ssoDomains = sqliteTable("sso_domains", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull().unique(),
+  verified: integer("verified", { mode: "boolean" }).notNull().default(false),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (t) => [
+  index("idx_sso_domains_org").on(t.orgId),
+]);
+
+export const ssoDirectoryLinks = sqliteTable("sso_directory_links", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  idpId: text("idp_id").notNull(),
+  workosDirectoryUserId: text("workos_directory_user_id"),
+  email: text("email").notNull(),
+  status: text("status", { enum: ["active", "inactive"] }).notNull().default("active"),
+  deprovisionedAt: integer("deprovisioned_at"),
+  deprovisionReason: text("deprovision_reason"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (t) => [
+  uniqueIndex("idx_sso_dir_links_org_idp").on(t.orgId, t.idpId),
+  index("idx_sso_dir_links_org_dir_user").on(t.orgId, t.workosDirectoryUserId),
+  index("idx_sso_dir_links_user").on(t.userId),
+]);
+
+export const workosWebhookEvents = sqliteTable("workos_webhook_events", {
+  id: text("id").primaryKey(),
+  eventType: text("event_type").notNull(),
+  workosOrgId: text("workos_org_id"),
+  eventUpdatedAt: text("event_updated_at"),
+  processedAt: integer("processed_at").notNull(),
+}, (t) => [
+  index("idx_workos_webhook_events_org").on(t.workosOrgId, t.processedAt),
 ]);
 
 export const projectAliases = sqliteTable("project_aliases", {
@@ -254,7 +357,7 @@ export const tokenUsages = sqliteTable("token_usages", {
 
 export const orgQuotas = sqliteTable("org_quotas", {
   orgId: text("orgId").primaryKey().references(() => organizations.id, { onDelete: "cascade" }),
-  plan: text("plan", { enum: ["free", "business", "business_comp", "enterprise"] }).notNull().default("free"),
+  plan: text("plan", { enum: ["sandbox", "team", "team_comp", "scale", "enterprise", "free", "business", "business_comp"] }).notNull().default("sandbox"),
   monthlyMemories: integer("monthlyMemories").notNull().default(100),
   monthlyRecalls: integer("monthlyRecalls").notNull().default(1000),
   monthlyCommits: integer("monthlyCommits").notNull().default(500),
@@ -262,7 +365,7 @@ export const orgQuotas = sqliteTable("org_quotas", {
 
 export const userPlans = sqliteTable("user_plans", {
   userId: text("userId").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-  plan: text("plan", { enum: ["free", "business", "business_comp", "enterprise"] }).notNull().default("free"),
+  plan: text("plan", { enum: ["sandbox", "team", "team_comp", "scale", "enterprise", "free", "business", "business_comp"] }).notNull().default("sandbox"),
   billingCustomerId: text("billingCustomerId"),
   billingSubscriptionId: text("billingSubscriptionId"),
   planActivatedAt: integer("planActivatedAt"),
@@ -300,7 +403,7 @@ export const rateLimitCounters = sqliteTable("rate_limit_counters", {
 export const featureOverrides = sqliteTable("feature_overrides", {
   id: text("id").primaryKey(),
   userId: text("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
-  planId: text("planId", { enum: ["free", "business", "business_comp", "enterprise"] }).notNull(),
+  planId: text("planId", { enum: ["sandbox", "team", "team_comp", "scale", "enterprise", "free", "business", "business_comp"] }).notNull(),
   reason: text("reason"),
   grantedBy: text("grantedBy").notNull().references(() => users.id, { onDelete: "restrict" }),
   grantedAt: integer("grantedAt").notNull(),
@@ -386,6 +489,23 @@ export const d1WarmPool = sqliteTable("d1_warm_pool", {
   index("idx_d1_warm_pool_shard").on(t.shardWorkerId),
 ]);
 
+export const controlAuditLogs = sqliteTable("control_audit_logs", {
+  id: text("id").primaryKey(),
+  orgId: text("org_id").notNull(),
+  tenantId: text("tenant_id").notNull(),
+  actorUserId: text("actor_user_id").notNull(),
+  action: text("action").notNull(),
+  merkleRoot: text("merkle_root"),
+  certificateHash: text("certificate_hash"),
+  metadata: text("metadata"),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  timestamp: integer("timestamp").notNull(),
+}, (t) => [
+  index("idx_control_audit_logs_org_ts").on(t.orgId, t.timestamp),
+  index("idx_control_audit_logs_action_ts").on(t.action, t.timestamp),
+]);
+
 // ── Control-Plane Types & Constants ──────────────────────────────────────────
 
 export type User = typeof users.$inferSelect;
@@ -410,6 +530,12 @@ export type WebhookEvent = typeof webhookEvents.$inferSelect;
 export type NewWebhookEvent = typeof webhookEvents.$inferInsert;
 export type SsoConfig = typeof ssoConfigs.$inferSelect;
 export type NewSsoConfig = typeof ssoConfigs.$inferInsert;
+export type SsoDomain = typeof ssoDomains.$inferSelect;
+export type NewSsoDomain = typeof ssoDomains.$inferInsert;
+export type SsoDirectoryLink = typeof ssoDirectoryLinks.$inferSelect;
+export type NewSsoDirectoryLink = typeof ssoDirectoryLinks.$inferInsert;
+export type WorkosWebhookEvent = typeof workosWebhookEvents.$inferSelect;
+export type NewWorkosWebhookEvent = typeof workosWebhookEvents.$inferInsert;
 export type D1ShardWorker = typeof d1ShardWorkers.$inferSelect;
 export type TenantDatabase = typeof tenantDatabases.$inferSelect;
 export type NewTenantDatabase = typeof tenantDatabases.$inferInsert;

@@ -1,16 +1,14 @@
 /**
- * Paddle Billing Integration
+ * Stripe Billing Integration
  *
- * Locker uses Paddle for all billing operations:
- * - Checkout handling
- * - Subscription management
- * - Tax/VAT compliance (handled by Paddle)
- * - Webhook processing for org provisioning
- *
- * Paddle replaces Stripe for better global scalability, reduced tax compliance burden,
- * and built-in support for multiple currencies and VAT.
+ * Locker uses Stripe for all SaaS billing operations:
+ * - Per-seat Checkout Sessions (Team / Agency Core & Scale / Compliance, monthly & annual)
+ * - Customer Billing Portal
+ * - Webhook processing for org provisioning, plan updates, and cancellations
+ * - Automatic organization seat quantity synchronization (including SCIM deprovisioning)
  */
 
+import Stripe from "stripe";
 import { createServerFn } from "@tanstack/react-start";
 import { drizzle } from "drizzle-orm/d1";
 import { eq, and, sql } from "drizzle-orm";
@@ -25,31 +23,113 @@ import {
   billingEvents,
 } from "~/db/schema";
 import { getOrCreateVaultKey } from "./crypto";
+import {
+  isStripeBilled,
+  resolvePlan,
+  type BillingInterval,
+  type PlanId,
+} from "~/lib/plans";
 import type { CloudflareEnv } from "~/types/cloudflare";
 
 type CFContext = { cloudflare: { env: CloudflareEnv; ctx: ExecutionContext } };
 
-// ── Paddle Checkout ───────────────────────────────────────────────────────────
+// ── Stripe Client & Price Mapping ─────────────────────────────────────────────
+
+export function createStripeClient(env: CloudflareEnv): Stripe {
+  if (!env.STRIPE_SECRET_KEY) {
+    throw new Error("Stripe billing is not configured (missing STRIPE_SECRET_KEY)");
+  }
+  return new Stripe(env.STRIPE_SECRET_KEY, {
+    httpClient: Stripe.createFetchHttpClient(),
+  });
+}
+
+export function resolveStripePriceId(
+  env: CloudflareEnv,
+  plan: "team" | "scale",
+  interval: BillingInterval,
+): string {
+  const priceId =
+    plan === "scale"
+      ? interval === "annual"
+        ? env.STRIPE_PRICE_SCALE_ANNUAL
+        : env.STRIPE_PRICE_SCALE_MONTHLY
+      : interval === "annual"
+        ? env.STRIPE_PRICE_TEAM_ANNUAL
+        : env.STRIPE_PRICE_TEAM_MONTHLY;
+
+  if (!priceId) {
+    throw new Error(`Stripe price ID not configured for ${plan} (${interval})`);
+  }
+  return priceId;
+}
+
+export function resolvePlanFromStripePriceId(
+  env: CloudflareEnv,
+  priceId: string | null | undefined,
+): "team" | "scale" | null {
+  if (!priceId) return null;
+  if (priceId === env.STRIPE_PRICE_TEAM_MONTHLY || priceId === env.STRIPE_PRICE_TEAM_ANNUAL) {
+    return "team";
+  }
+  if (priceId === env.STRIPE_PRICE_SCALE_MONTHLY || priceId === env.STRIPE_PRICE_SCALE_ANNUAL) {
+    return "scale";
+  }
+  return null;
+}
+
+function normalizeBilledPlan(raw: string | null | undefined): "team" | "scale" {
+  const resolved = resolvePlan(raw);
+  return resolved === "scale" ? "scale" : "team";
+}
+
+function getBaseUrl(env: CloudflareEnv): string {
+  return (env.BETTER_AUTH_URL || "http://localhost:3000").replace(/\/+$/, "");
+}
+
+// ── Stripe Checkout & Portal ──────────────────────────────────────────────────
 
 /**
- * Initiates a Paddle checkout session.
- * Returns the Paddle checkout URL for the user to complete payment.
+ * Initiates a Stripe Checkout Session for Team / Agency Core or Scale / Compliance.
+ * Supports monthly and annual per-seat billing.
  */
-export const createPaddleCheckout = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown): { orgId?: string; plan?: "business" | "enterprise" } => {
-    const d = data as { orgId?: string; plan?: string };
-    return { orgId: d?.orgId, plan: (d?.plan as any) ?? "business" };
-  })
+export const createCheckoutSession = createServerFn({ method: "POST" })
+  .inputValidator(
+    (
+      data: unknown,
+    ): {
+      orgId?: string;
+      plan?: "team" | "scale" | "business";
+      interval?: BillingInterval;
+      orgName?: string;
+    } => {
+      const d = (data ?? {}) as {
+        orgId?: string;
+        plan?: string;
+        interval?: string;
+        orgName?: string;
+      };
+      const plan = d.plan === "scale" ? "scale" : "team";
+      const interval: BillingInterval = d.interval === "annual" ? "annual" : "monthly";
+      return { orgId: d.orgId, plan, interval, orgName: d.orgName };
+    },
+  )
   .handler(async ({ data, context }) => {
     const { env } = (context as unknown as CFContext).cloudflare;
     const user = await requireSession(env);
     const db = drizzle(env.DB, {
-      schema: { organizations, organizationMembers, users },
+      schema: { organizations, organizationMembers, users, userPlans },
     });
 
-    if (!env.PADDLE_CHECKOUT_URL) {
-      throw new Error("Paddle checkout is not configured");
-    }
+    const stripe = createStripeClient(env);
+    const plan = normalizeBilledPlan(data.plan);
+    const interval: BillingInterval = data.interval ?? "monthly";
+    const priceId = resolveStripePriceId(env, plan, interval);
+    const baseUrl = getBaseUrl(env);
+
+    let seatCount = 1;
+    let orgName = data.orgName ?? "My Organization";
+    let customerId: string | undefined;
 
     if (data.orgId) {
       const memberRow = await db
@@ -58,8 +138,8 @@ export const createPaddleCheckout = createServerFn({ method: "POST" })
         .where(
           and(
             eq(organizationMembers.orgId, data.orgId),
-            eq(organizationMembers.userId, user.id)
-          )
+            eq(organizationMembers.userId, user.id),
+          ),
         )
         .limit(1)
         .all();
@@ -69,102 +149,129 @@ export const createPaddleCheckout = createServerFn({ method: "POST" })
       }
 
       const orgRow = await db
-        .select({ name: organizations.name })
+        .select({
+          name: organizations.name,
+          billingCustomerId: organizations.billingCustomerId,
+        })
         .from(organizations)
         .where(eq(organizations.id, data.orgId))
         .limit(1)
         .all();
 
       const seatRow = await db
-        .select({ count: sql<number>`COUNT(*)` })
+        .select({ count: sql<number>`COUNT(DISTINCT ${organizationMembers.userId})` })
         .from(organizationMembers)
         .where(eq(organizationMembers.orgId, data.orgId))
         .all();
 
-      const orgName: string = orgRow[0]?.name ?? "Organization";
-      const seatCount = Math.max(1, Number(seatRow[0]?.count ?? 1));
-
-      const url = new URL(env.PADDLE_CHECKOUT_URL);
-      url.searchParams.set("orgId", data.orgId ?? "");
-      url.searchParams.set("orgName", orgName);
-      url.searchParams.set("seats", String(seatCount));
-      url.searchParams.set("plan", data.plan ?? "business");
-      url.searchParams.set("userId", user.id ?? "");
-
-      return { url: url.toString() };
+      orgName = orgRow[0]?.name ?? orgName;
+      customerId = orgRow[0]?.billingCustomerId ?? undefined;
+      seatCount = Math.max(1, Number(seatRow[0]?.count ?? 1));
+    } else {
+      const userPlanRow = await db
+        .select({ billingCustomerId: userPlans.billingCustomerId })
+        .from(userPlans)
+        .where(eq(userPlans.userId, user.id))
+        .limit(1)
+        .all();
+      customerId = userPlanRow[0]?.billingCustomerId ?? undefined;
     }
 
-    const url = new URL(env.PADDLE_CHECKOUT_URL);
-    url.searchParams.set("plan", data.plan ?? "business");
-    url.searchParams.set("userId", user.id ?? "");
+    const metadata: Record<string, string> = {
+      userId: user.id,
+      plan,
+      interval,
+      orgName,
+      ...(data.orgId ? { orgId: data.orgId } : {}),
+    };
 
-    return { url: url.toString() };
+    const session = await stripe.checkout.sessions.create({
+      mode: "subscription",
+      line_items: [{ price: priceId, quantity: seatCount }],
+      ...(customerId ? { customer: customerId } : { customer_email: user.email }),
+      allow_promotion_codes: true,
+      metadata,
+      subscription_data: {
+        metadata,
+      },
+      success_url: `${baseUrl}/billing?success=true&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${baseUrl}/billing?cancelled=true`,
+    });
+
+    if (!session.url) {
+      throw new Error("Stripe did not return a checkout URL");
+    }
+
+    return { url: session.url };
   });
 
-// ── Compatibility Wrappers (Stripe → Paddle) ──────────────────────────────────
-
 /**
- * Legacy wrapper for backwards compatibility with billing.tsx.
- * Aliases createPaddleCheckout for personal/org upgrades.
- */
-export const createCheckoutSession = createPaddleCheckout;
-
-/**
- * Legacy wrapper for customer portal access.
- * Paddle doesn't have a direct portal URL yet, so we return the checkout URL.
+ * Creates a Stripe Customer Billing Portal session for managing seats,
+ * switching monthly/annual intervals, invoices, and cancellations.
  */
 export const createPortalSession = createServerFn({ method: "POST" })
-  .inputValidator((data: unknown): { orgId?: string; plan?: "business" | "enterprise" } => {
-    const d = data as { orgId?: string; plan?: string };
-    return { orgId: d?.orgId, plan: (d?.plan as any) ?? "business" };
+  .inputValidator((data: unknown): { orgId?: string } => {
+    const d = (data ?? {}) as { orgId?: string };
+    return { orgId: d.orgId };
   })
   .handler(async ({ data, context }) => {
     const { env } = (context as unknown as CFContext).cloudflare;
     const user = await requireSession(env);
     const db = drizzle(env.DB, {
-      schema: { organizations, organizationMembers, users },
+      schema: { organizations, organizationMembers, userPlans },
     });
 
-    if (!env.PADDLE_CHECKOUT_URL) {
-      throw new Error("Paddle checkout is not configured");
-    }
+    const stripe = createStripeClient(env);
+    const baseUrl = getBaseUrl(env);
+    let billingCustomerId: string | null = null;
 
-    // For Paddle, the portal is the checkout URL with the customer's info
     if (data.orgId) {
+      const memberRow = await db
+        .select({ role: organizationMembers.role })
+        .from(organizationMembers)
+        .where(
+          and(
+            eq(organizationMembers.orgId, data.orgId),
+            eq(organizationMembers.userId, user.id),
+          ),
+        )
+        .limit(1)
+        .all();
+
+      if (memberRow.length === 0 || !["owner", "admin"].includes(memberRow[0].role)) {
+        throw new Error("Forbidden: Only org owners/admins can manage billing");
+      }
+
       const orgRow = await db
-        .select({ name: organizations.name })
+        .select({ billingCustomerId: organizations.billingCustomerId })
         .from(organizations)
         .where(eq(organizations.id, data.orgId))
         .limit(1)
         .all();
-
-      const seatRow = await db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(organizationMembers)
-        .where(eq(organizationMembers.orgId, data.orgId))
+      billingCustomerId = orgRow[0]?.billingCustomerId ?? null;
+    } else {
+      const userPlanRow = await db
+        .select({ billingCustomerId: userPlans.billingCustomerId })
+        .from(userPlans)
+        .where(eq(userPlans.userId, user.id))
+        .limit(1)
         .all();
-
-      const orgName: string = orgRow[0]?.name ?? "Organization";
-      const seatCount = Math.max(1, Number(seatRow[0]?.count ?? 1));
-
-      const url = new URL(env.PADDLE_CHECKOUT_URL);
-      url.searchParams.set("orgId", data.orgId ?? "");
-      url.searchParams.set("orgName", orgName);
-      url.searchParams.set("seats", String(seatCount));
-      url.searchParams.set("plan", data.plan ?? "business");
-      url.searchParams.set("userId", user.id ?? "");
-
-      return { url: url.toString() };
+      billingCustomerId = userPlanRow[0]?.billingCustomerId ?? null;
     }
 
-    const url = new URL(env.PADDLE_CHECKOUT_URL);
-    url.searchParams.set("plan", data.plan ?? "business");
-    url.searchParams.set("userId", user.id ?? "");
+    if (!billingCustomerId) {
+      throw new Error("No active Stripe customer found for this account");
+    }
 
-    return { url: url.toString() };
+    const portalSession = await stripe.billingPortal.sessions.create({
+      customer: billingCustomerId,
+      return_url: `${baseUrl}/billing`,
+    });
+
+    return { url: portalSession.url };
   });
 
-// ── Paddle Webhook Handler ───────────────────────────────────────────────────
+// ── Stripe Webhook Handler ────────────────────────────────────────────────────
 
 async function userExists(db: any, userId: string): Promise<boolean> {
   const row = await db
@@ -186,97 +293,83 @@ async function orgExists(db: any, orgId: string): Promise<boolean> {
   return row.length > 0;
 }
 
-export async function handlePaddleWebhook(request: Request, env: any): Promise<Response> {
-  if (!env.PADDLE_WEBHOOK_SECRET) {
-    console.error("[paddle-webhook] PADDLE_WEBHOOK_SECRET not configured");
-    return new Response("Paddle webhook secret not configured", { status: 500 });
+function extractId(val: string | { id: string } | null | undefined): string | undefined {
+  if (!val) return undefined;
+  return typeof val === "string" ? val : val.id;
+}
+
+export async function handleStripeWebhook(
+  request: Request,
+  env: CloudflareEnv,
+  stripeOverride?: Stripe,
+): Promise<Response> {
+  if (!env.STRIPE_WEBHOOK_SECRET) {
+    console.error("[stripe-webhook] STRIPE_WEBHOOK_SECRET not configured");
+    return new Response("Stripe webhook secret not configured", { status: 500 });
+  }
+
+  const signatureHeader = request.headers.get("stripe-signature");
+  if (!signatureHeader) {
+    return new Response("Missing stripe-signature header", { status: 400 });
   }
 
   const bodyText = await request.text();
-  const signatureHeader = request.headers.get("Paddle-Signature") ?? "";
+  const stripe = stripeOverride ?? createStripeClient(env);
 
-  const parts = Object.fromEntries(
-    signatureHeader.split(";").map((p) => p.split("=") as [string, string]),
-  );
-  const ts = parts["ts"];
-  const h1 = parts["h1"];
-
-  if (!ts || !h1) {
-    return new Response("Missing or malformed Paddle-Signature header", { status: 400 });
-  }
-
-  const enc = new TextEncoder();
-  const keyBytes = enc.encode(env.PADDLE_WEBHOOK_SECRET);
-  const msgBytes = enc.encode(`${ts}:${bodyText}`);
-
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    keyBytes,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sigBytes = new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, msgBytes));
-  const computed = Array.from(sigBytes).map((b) => b.toString(16).padStart(2, "0")).join("");
-
-  if (!timingSafeEqual(computed, h1)) {
-    console.error("[paddle-webhook] Signature mismatch");
-    return new Response("Paddle webhook signature mismatch", { status: 401 });
-  }
-
-  const tsMs = Number(ts) * 1000;
-  if (Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
-    return new Response("Paddle webhook timestamp too old", { status: 400 });
-  }
-
-  let event: PaddleEvent;
+  let event: Stripe.Event;
   try {
-    event = JSON.parse(bodyText) as PaddleEvent;
-  } catch {
-    return new Response("Invalid JSON body", { status: 400 });
+    event = await stripe.webhooks.constructEventAsync(
+      bodyText,
+      signatureHeader,
+      env.STRIPE_WEBHOOK_SECRET,
+    );
+  } catch (err: any) {
+    console.error(`[stripe-webhook] Signature verification failed: ${err?.message ?? err}`);
+    return new Response("Stripe webhook signature verification failed", { status: 401 });
   }
 
-  const db = drizzle(env.DB, { schema: { organizations, orgQuotas, users, billingEvents } });
+  const db = drizzle(env.DB, {
+    schema: { organizations, orgQuotas, users, userPlans, billingEvents },
+  });
 
-  const eventId = event.event_id;
-  if (eventId) {
+  if (event.id) {
     const existing = await db
       .select({ id: billingEvents.id })
       .from(billingEvents)
-      .where(eq(billingEvents.id, eventId))
+      .where(eq(billingEvents.id, event.id))
       .limit(1)
       .all();
     if (existing.length > 0) {
-      console.log(`[paddle-webhook] event already processed: ${eventId}`);
+      console.log(`[stripe-webhook] event already processed: ${event.id}`);
       return new Response("OK", { status: 200 });
     }
   }
 
-  console.log(`[paddle-webhook] received event: ${event.event_type} id: ${eventId}`);
+  console.log(`[stripe-webhook] received event: ${event.type} id: ${event.id}`);
 
   try {
-    switch (event.event_type) {
-      case "transaction.completed": {
-        const txn = event.data as PaddleTransaction;
-        const customData = txn.custom_data ?? {};
-        const userId = customData.userId;
-        const orgName = customData.orgName ?? "My Organization";
-        const existingOrgId = customData.orgId;
-        const plan = (customData.plan as "business" | "enterprise") ?? "business";
+    switch (event.type) {
+      case "checkout.session.completed": {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const metadata = session.metadata ?? {};
+        const userId = metadata.userId;
+        const orgName = metadata.orgName ?? "My Organization";
+        const existingOrgId = metadata.orgId;
+        const plan = normalizeBilledPlan(metadata.plan);
 
         if (!userId) {
-          console.error("[paddle-webhook] transaction.completed missing userId");
+          console.error("[stripe-webhook] checkout.session.completed missing userId");
           return new Response("Missing userId", { status: 400 });
         }
 
         if (!(await userExists(db, userId))) {
-          console.error(`[paddle-webhook] userId does not exist: ${userId}`);
+          console.error(`[stripe-webhook] userId does not exist: ${userId}`);
           return new Response("Invalid userId", { status: 400 });
         }
 
-        const orgId = existingOrgId ?? crypto.randomUUID();
-        const billingCustomerId = txn.customer_id;
-        const billingSubscriptionId = txn.subscription_id;
+        const orgId = existingOrgId || crypto.randomUUID();
+        const billingCustomerId = extractId(session.customer);
+        const billingSubscriptionId = extractId(session.subscription);
 
         await provisionManagedOrg(env, {
           orgId,
@@ -287,83 +380,99 @@ export async function handlePaddleWebhook(request: Request, env: any): Promise<R
           billingSubscriptionId,
         });
 
-        await upsertUserPlan(db, userId, plan, billingCustomerId);
+        await upsertUserPlan(db, userId, plan, billingCustomerId, billingSubscriptionId);
         break;
       }
 
-      case "subscription.activated":
-      case "subscription.updated": {
-        const sub = event.data as PaddleSubscription;
-        const customData = sub.custom_data ?? {};
-        const userId = customData.userId;
-        const orgId = customData.orgId;
-        const status = sub.status;
-        const plan = (status === "active" || status === "trialing") ? "business" : "free";
+      case "customer.subscription.created":
+      case "customer.subscription.updated": {
+        const sub = event.data.object as Stripe.Subscription;
+        const metadata = sub.metadata ?? {};
+        const userId = metadata.userId;
+        const orgId = metadata.orgId;
+        const priceId = sub.items?.data?.[0]?.price?.id;
+        const mappedFromPrice = resolvePlanFromStripePriceId(env, priceId);
+        const targetPlan = mappedFromPrice ?? normalizeBilledPlan(metadata.plan);
+        const isActive = sub.status === "active" || sub.status === "trialing";
+        const effectivePlan: PlanId = isActive ? targetPlan : "sandbox";
+        const customerId = extractId(sub.customer);
 
-        if (!userId) break;
-        if (!(await userExists(db, userId))) break;
-
-        await upsertUserPlan(db, userId, plan, sub.customer_id);
+        if (userId && (await userExists(db, userId))) {
+          await upsertUserPlan(db, userId, effectivePlan, customerId, sub.id);
+        }
 
         if (orgId && (await orgExists(db, orgId))) {
           await db
             .update(organizations)
-            .set({ plan, billingSubscriptionId: sub.id, planActivatedAt: plan === "business" ? Date.now() : null })
+            .set({
+              plan: effectivePlan,
+              billingCustomerId: customerId ?? undefined,
+              billingSubscriptionId: sub.id,
+              planActivatedAt: isActive ? Date.now() : null,
+            })
             .where(eq(organizations.id, orgId));
 
-          await db.update(orgQuotas).set({
-            plan,
-            monthlyMemories: plan === "business" ? 10000 : 100,
-            monthlyRecalls: plan === "business" ? 50000 : 1000,
-            monthlyCommits: plan === "business" ? 10000 : 500,
-          }).where(eq(orgQuotas.orgId, orgId));
+          await db
+            .update(orgQuotas)
+            .set({
+              plan: effectivePlan,
+              ...getQuotaValuesForPlan(effectivePlan),
+            })
+            .where(eq(orgQuotas.orgId, orgId));
         }
         break;
       }
 
-      case "subscription.canceled": {
-        const sub = event.data as PaddleSubscription;
-        const customData = sub.custom_data ?? {};
-        const userId = customData.userId;
-        const orgId = customData.orgId;
+      case "customer.subscription.deleted": {
+        const sub = event.data.object as Stripe.Subscription;
+        const metadata = sub.metadata ?? {};
+        const userId = metadata.userId;
+        const orgId = metadata.orgId;
+        const now = Date.now();
 
-        if (!userId) break;
-        if (!(await userExists(db, userId))) break;
-
-        await db.update(userPlans).set({
-          plan: "free",
-          billingSubscriptionId: null,
-          planExpiresAt: Date.now(),
-          updatedAt: new Date(),
-        }).where(eq(userPlans.userId, userId));
+        if (userId && (await userExists(db, userId))) {
+          await db
+            .update(userPlans)
+            .set({
+              plan: "sandbox",
+              billingSubscriptionId: null,
+              planExpiresAt: now,
+              updatedAt: new Date(),
+            })
+            .where(eq(userPlans.userId, userId));
+        }
 
         if (orgId && (await orgExists(db, orgId))) {
-          await db.update(organizations).set({
-            plan: "free",
-            billingSubscriptionId: null,
-            planExpiresAt: Date.now(),
-          }).where(eq(organizations.id, orgId));
+          await db
+            .update(organizations)
+            .set({
+              plan: "sandbox",
+              billingSubscriptionId: null,
+              planExpiresAt: now,
+            })
+            .where(eq(organizations.id, orgId));
 
-          await db.update(orgQuotas).set({
-            plan: "free",
-            monthlyMemories: 100,
-            monthlyRecalls: 1000,
-            monthlyCommits: 500,
-          }).where(eq(orgQuotas.orgId, orgId));
+          await db
+            .update(orgQuotas)
+            .set({
+              plan: "sandbox",
+              ...getQuotaValuesForPlan("sandbox"),
+            })
+            .where(eq(orgQuotas.orgId, orgId));
         }
         break;
       }
     }
   } catch (err: any) {
-    console.error(`[paddle-webhook] processing error: ${err.message}`);
-    return new Response(`Webhook error: ${err.message}`, { status: 500 });
+    console.error(`[stripe-webhook] processing error: ${err?.message ?? err}`);
+    return new Response(`Webhook error: ${err?.message ?? "unknown"}`, { status: 500 });
   }
 
-  if (eventId) {
+  if (event.id) {
     await db
       .insert(billingEvents)
-      .values({ id: eventId, type: event.event_type, processedAt: Date.now() })
-      .catch((e) => console.error(`[paddle-webhook] failed to record: ${e.message}`));
+      .values({ id: event.id, type: event.type, processedAt: Date.now() })
+      .catch((e) => console.error(`[stripe-webhook] failed to record: ${e.message}`));
   }
 
   return new Response("OK", { status: 200 });
@@ -375,10 +484,29 @@ export type TenantData = {
   orgId: string;
   orgName: string;
   ownerUserId: string;
-  plan?: "business" | "enterprise";
+  plan?: PlanId;
   billingCustomerId?: string;
   billingSubscriptionId?: string;
 };
+
+function getQuotaValuesForPlan(plan: PlanId): {
+  monthlyMemories: number;
+  monthlyRecalls: number;
+  monthlyCommits: number;
+} {
+  switch (plan) {
+    case "enterprise":
+      return { monthlyMemories: 1000000, monthlyRecalls: 10000000, monthlyCommits: 1000000 };
+    case "scale":
+      return { monthlyMemories: 500000, monthlyRecalls: 5000000, monthlyCommits: 500000 };
+    case "team":
+    case "team_comp":
+      return { monthlyMemories: 100000, monthlyRecalls: 1000000, monthlyCommits: 100000 };
+    case "sandbox":
+    default:
+      return { monthlyMemories: 1000, monthlyRecalls: 10000, monthlyCommits: 2000 };
+  }
+}
 
 export async function provisionManagedOrg(
   env: any,
@@ -388,7 +516,7 @@ export async function provisionManagedOrg(
     schema: { organizations, organizationMembers, orgQuotas, vaults },
   });
 
-  const plan = tenant.plan ?? "business";
+  const plan = resolvePlan(tenant.plan ?? "team");
   const now = Date.now();
   const vaultId = `org:${tenant.orgId}`;
 
@@ -442,10 +570,7 @@ export async function provisionManagedOrg(
     });
   }
 
-  const quotaValues =
-    plan === "enterprise"
-      ? { monthlyMemories: 500000, monthlyRecalls: 1000000, monthlyCommits: 200000 }
-      : { monthlyMemories: 10000, monthlyRecalls: 50000, monthlyCommits: 10000 };
+  const quotaValues = getQuotaValuesForPlan(plan);
 
   const existingQuota = await db
     .select({ orgId: orgQuotas.orgId })
@@ -486,28 +611,78 @@ export async function provisionManagedOrg(
   return { orgId: tenant.orgId, vaultId };
 }
 
-// ── Subscription Seat Sync (no-op for Paddle) ─────────────────────────────────
-// Paddle handles seat count changes automatically; this is kept for backwards compat
-export async function updateSubscriptionSeats(db: any, env: CloudflareEnv, orgId: string): Promise<void> {
-  console.log(`[paddle-sync] Paddle handles subscription seat syncing automatically`);
+// ── Subscription Seat Sync (Stripe) ───────────────────────────────────────────
+
+/**
+ * Syncs the active distinct member count of an organization with its Stripe
+ * subscription item quantity. Called on member invite/accept, member removal,
+ * and SCIM deprovisioning/re-activation.
+ */
+export async function updateSubscriptionSeats(
+  db: any,
+  env: CloudflareEnv,
+  orgId: string,
+  stripeOverride?: Stripe,
+): Promise<void> {
+  const orgRows = await db
+    .select({
+      plan: organizations.plan,
+      billingSubscriptionId: organizations.billingSubscriptionId,
+    })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+    .limit(1)
+    .all();
+
+  if (!orgRows.length) return;
+
+  const org = orgRows[0];
+  const resolvedPlan = resolvePlan(org.plan);
+  if (!isStripeBilled(resolvedPlan) || !org.billingSubscriptionId) {
+    return;
+  }
+
+  if (!stripeOverride && !env.STRIPE_SECRET_KEY) {
+    console.warn(`[stripe-seat-sync] STRIPE_SECRET_KEY missing; skipping seat sync for org ${orgId}`);
+    return;
+  }
+
+  const countRows = await db
+    .select({ count: sql<number>`COUNT(DISTINCT ${organizationMembers.userId})` })
+    .from(organizationMembers)
+    .where(eq(organizationMembers.orgId, orgId))
+    .all();
+
+  const seatCount = Math.max(1, Number(countRows[0]?.count ?? 1));
+  const stripe = stripeOverride ?? createStripeClient(env);
+
+  try {
+    const sub = await stripe.subscriptions.retrieve(org.billingSubscriptionId);
+    const primaryItem = sub.items?.data?.[0];
+    if (!primaryItem) return;
+
+    if (primaryItem.quantity !== seatCount) {
+      await stripe.subscriptions.update(org.billingSubscriptionId, {
+        items: [{ id: primaryItem.id, quantity: seatCount }],
+        proration_behavior: "create_prorations",
+      });
+      console.log(
+        `[stripe-seat-sync] Synced org ${orgId} subscription ${org.billingSubscriptionId} to ${seatCount} seat(s)`,
+      );
+    }
+  } catch (err: any) {
+    console.error(`[stripe-seat-sync] Failed to sync seats for org ${orgId}: ${err?.message ?? err}`);
+  }
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
 async function upsertUserPlan(
   db: ReturnType<typeof drizzle>,
   userId: string,
-  plan: "free" | "business" | "enterprise",
+  plan: PlanId,
   billingCustomerId?: string,
+  billingSubscriptionId?: string,
 ): Promise<void> {
   const existing = await db
     .select({ userId: userPlans.userId })
@@ -517,40 +692,25 @@ async function upsertUserPlan(
     .all();
 
   if (existing.length > 0) {
-    await db.update(userPlans).set({
-      plan,
-      billingCustomerId: billingCustomerId ?? undefined,
-      planActivatedAt: Date.now(),
-      updatedAt: new Date(),
-    }).where(eq(userPlans.userId, userId));
+    await db
+      .update(userPlans)
+      .set({
+        plan,
+        billingCustomerId: billingCustomerId ?? undefined,
+        billingSubscriptionId: billingSubscriptionId ?? undefined,
+        planActivatedAt: Date.now(),
+        updatedAt: new Date(),
+      })
+      .where(eq(userPlans.userId, userId));
   } else {
     await db.insert(userPlans).values({
       userId,
       plan,
       billingCustomerId: billingCustomerId ?? null,
+      billingSubscriptionId: billingSubscriptionId ?? null,
       planActivatedAt: Date.now(),
       createdAt: new Date(),
       updatedAt: new Date(),
     });
   }
 }
-
-type PaddleEvent = {
-  event_id?: string;
-  event_type: string;
-  data: unknown;
-};
-
-type PaddleTransaction = {
-  id: string;
-  customer_id?: string;
-  subscription_id?: string;
-  custom_data?: Record<string, string>;
-};
-
-type PaddleSubscription = {
-  id: string;
-  customer_id?: string;
-  status: string;
-  custom_data?: Record<string, string>;
-};

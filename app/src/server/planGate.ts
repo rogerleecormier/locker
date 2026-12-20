@@ -17,6 +17,9 @@ import {
   resolvePlan,
   planHasFeature,
   planAtLeast,
+  getRequiredPlanForFeature,
+  getAuditRetentionDays,
+  isEnterpriseByocLicensed,
   type PlanId,
   type PlanFeatures,
 } from "~/lib/plans";
@@ -59,8 +62,13 @@ export class PlanLimitError extends Error {
  */
 export async function getUserEffectivePlan(
   db: any,
-  userId: string
+  userId: string,
+  env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
 ): Promise<{ planId: PlanId; orgId: string | null }> {
+  if (isEnterpriseByocLicensed(env)) {
+    return { planId: "enterprise", orgId: null };
+  }
+
   const now = Date.now();
 
   // Check for admin feature overrides (highest priority)
@@ -80,7 +88,7 @@ export async function getUserEffectivePlan(
     .all();
 
   if (overrideRows.length > 0) {
-    return { planId: overrideRows[0].planId as PlanId, orgId: null };
+    return { planId: resolvePlan(overrideRows[0].planId), orgId: null };
   }
 
   // User's personal plan
@@ -90,7 +98,7 @@ export async function getUserEffectivePlan(
     .where(eq(userPlans.userId, userId))
     .limit(1)
     .all();
-  const userPlan = userPlanRow[0] ? resolvePlan(userPlanRow[0].plan) : "free";
+  const userPlan = userPlanRow[0] ? resolvePlan(userPlanRow[0].plan) : "sandbox";
 
   // User's org memberships (may be multiple)
   const orgRows = await db
@@ -122,8 +130,13 @@ export async function getUserEffectivePlan(
 async function enforceGlobalPlanRestrictions(
   db: any,
   planId: PlanId,
-  orgId: string | null
+  orgId: string | null,
+  env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
 ): Promise<{ planId: PlanId; orgId: string | null }> {
+  if (isEnterpriseByocLicensed(env)) {
+    return { planId: "enterprise", orgId };
+  }
+
   const settingRows = await db
     .select()
     .from(systemSettings)
@@ -135,10 +148,10 @@ async function enforceGlobalPlanRestrictions(
 
   let resolved = planId;
   if (resolved === "enterprise" && !enableEnterprise) {
-    resolved = enableBusiness ? "business" : "free";
+    resolved = enableBusiness ? "scale" : "sandbox";
   }
-  if (resolved === "business" && !enableBusiness) {
-    resolved = "free";
+  if ((resolved === "team" || resolved === "team_comp" || resolved === "scale") && !enableBusiness) {
+    resolved = "sandbox";
   }
 
   return { planId: resolved, orgId: resolved !== planId ? null : orgId };
@@ -147,20 +160,92 @@ async function enforceGlobalPlanRestrictions(
 export async function requireFeature(
   db: any,
   userId: string,
-  feature: keyof PlanFeatures
+  feature: keyof PlanFeatures,
+  env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
 ): Promise<{ planId: PlanId; orgId: string | null }> {
-  const raw = await getUserEffectivePlan(db, userId);
-  const { planId, orgId } = await enforceGlobalPlanRestrictions(db, raw.planId, raw.orgId);
+  const raw = await getUserEffectivePlan(db, userId, env);
+  const { planId, orgId } = await enforceGlobalPlanRestrictions(db, raw.planId, raw.orgId, env);
 
   if (!planHasFeature(planId, feature)) {
-    const requiredPlan: PlanId =
-      planHasFeature("business", feature)
-        ? "business"
-        : "enterprise";
-    throw new PlanGateError(feature, requiredPlan, planId);
+    throw new PlanGateError(feature, getRequiredPlanForFeature(feature), planId);
   }
 
   return { planId, orgId };
+}
+
+/**
+ * Verify that a specific organization's plan includes `feature`.
+ * Checks `org_quotas.plan` for `orgId` and applies global plan restrictions.
+ */
+export async function requireOrgFeature(
+  db: any,
+  orgId: string,
+  feature: keyof PlanFeatures,
+  env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
+): Promise<{ planId: PlanId }> {
+  if (isEnterpriseByocLicensed(env)) {
+    return { planId: "enterprise" };
+  }
+
+  const quotaRows = await db
+    .select({ plan: orgQuotas.plan })
+    .from(orgQuotas)
+    .where(eq(orgQuotas.orgId, orgId))
+    .limit(1)
+    .all();
+
+  const rawPlan = resolvePlan(quotaRows[0]?.plan);
+  const { planId } = await enforceGlobalPlanRestrictions(db, rawPlan, orgId, env);
+
+  if (!planHasFeature(planId, feature)) {
+    throw new PlanGateError(feature, getRequiredPlanForFeature(feature), planId);
+  }
+
+  return { planId };
+}
+
+export async function checkVaultLimit(
+  db: any,
+  userId: string,
+  env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
+): Promise<{ planId: PlanId }> {
+  const { planId } = await getUserEffectivePlan(db, userId, env);
+  const limits = PLANS[planId].limits;
+  if (limits.maxVaults === Infinity) return { planId };
+
+  const countRows = await db
+    .select({ count: sql<number>`COUNT(*)` })
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.userId, userId),
+        eq(organizationMembers.role, "owner")
+      )
+    )
+    .all();
+
+  const current = Number(countRows[0]?.count ?? 0);
+  if (current >= limits.maxVaults) {
+    throw new PlanLimitError("Vaults", current, limits.maxVaults, planId);
+  }
+  return { planId };
+}
+
+export async function getOrgAuditRetentionDays(
+  db: any,
+  orgId: string,
+  env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
+): Promise<number> {
+  if (isEnterpriseByocLicensed(env)) {
+    return getAuditRetentionDays("enterprise");
+  }
+  const quotaRows = await db
+    .select({ plan: orgQuotas.plan })
+    .from(orgQuotas)
+    .where(eq(orgQuotas.orgId, orgId))
+    .limit(1)
+    .all();
+  return getAuditRetentionDays(resolvePlan(quotaRows[0]?.plan));
 }
 
 export async function checkMemoryLimit(

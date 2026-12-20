@@ -2215,7 +2215,7 @@ function Dashboard() {
               <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent rounded-full" />
             )}
           </button>
-          <PaywallGate feature="knowledgeGraph" currentPlan={userPlan} requiredPlan="business" compact>
+          <PaywallGate feature="knowledgeGraph" currentPlan={userPlan} requiredPlan="team" compact>
             <button
               type="button"
               onClick={() => setActiveTab("knowledge-graph")}
@@ -2229,7 +2229,7 @@ function Dashboard() {
               )}
             </button>
           </PaywallGate>
-          <PaywallGate feature="usageAnalytics" currentPlan={userPlan} requiredPlan="business" compact>
+          <PaywallGate feature="usageAnalytics" currentPlan={userPlan} requiredPlan="team" compact>
             <button
               type="button"
               onClick={() => setActiveTab("vault-health")}
@@ -2567,9 +2567,9 @@ function Dashboard() {
               </div>
               <div className="flex flex-col gap-3">
                 {[
+                  { id: "repo-audit", label: "Run 3-Minute Repo Health Audit", desc: "Provision a Client Vault, scan AGENTS.md/.cursorrules, and enable Gatekeeper", href: "/onboarding" },
                   { id: "connect", label: "Connect an AI client", desc: "Configure Claude CLI, Cursor, or Web Connectors", href: "/docs" },
-                  { id: "first-memory", label: "Commit your first memory", desc: "Create a project note or stack archetype rule" },
-                  { id: "import", label: "Import from ChatGPT", desc: "Bulk import semantic logs using json exports", href: "/import" },
+                  { id: "import", label: "Advanced → Import Legacy Transcripts", desc: "Optional migration for personal ChatGPT or Claude exports", href: "/import" },
                 ].map((step) => (
                   <label key={step.id} className="flex items-start gap-3 cursor-pointer group">
                     <input
@@ -2685,7 +2685,7 @@ function Dashboard() {
             <PaywallGate
               feature="crossWorkspaceSearch"
               currentPlan={userPlan}
-              requiredPlan="business"
+              requiredPlan="team"
               compact
             >
               <button

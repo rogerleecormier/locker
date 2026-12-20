@@ -63,9 +63,14 @@ const PILLARS = [
     body: "Bring Your Own Key enables true end-to-end encryption where the plaintext never leaves your browser. Memories are encrypted using AES-256-GCM with Web Crypto API before transmission. The server receives only opaque Base64 ciphertext and never decrypts on your behalf. Supports local hex keys or external KMS endpoints (AWS KMS, HashiCorp Vault, Cloudflare KMS).",
   },
   {
+    icon: "🧱",
+    title: "Tenant D1 & Vectorize Namespace Isolation",
+    body: "Organizations can be provisioned into isolated physical Tenant D1 databases via a warm pre-provisioned pool and sharded dispatch workers, paired with strict Vectorize namespace fencing (org_<id> / usr_<id>) and keyset-paginated chunked exports (<50 MB D1 cap).",
+  },
+  {
     icon: "🔑",
-    title: "Enterprise SSO (SAML/OIDC)",
-    body: "Organizations can enforce centralized identity management via SAML 2.0 (Okta, Microsoft Entra ID, PingFederate) or generic OIDC providers. IdP certificates and client secrets are encrypted with the org vault Key Encryption Key. Admins can enforce SSO-only access, eliminating password-based authentication while maintaining per-user audit trails.",
+    title: "Enterprise SSO (SAML/OIDC) & SCIM via WorkOS",
+    body: "Business and Enterprise organizations can connect Okta, Microsoft Entra ID, and Google Workspace via the WorkOS Admin Portal. Verified domains route sign-ins through WorkOS SSO, while verified SCIM webhooks (POST /api/webhooks/workos) immediately revoke sessions, OAuth 2.1 tokens, and MCP access on offboarding.",
   },
 ];
 

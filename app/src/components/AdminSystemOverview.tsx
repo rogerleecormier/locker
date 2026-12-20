@@ -1,6 +1,16 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { getSystemMetrics, type SystemMetrics, type DailyActivity, type PlanDistribution, type CategoryBreakdown } from "~/routes/admin";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  getSystemMetrics,
+  getPlatformGovernanceOverview,
+  revokeOAuthTokenAdmin,
+  revokeApiTokenAdmin,
+  type SystemMetrics,
+  type DailyActivity,
+  type PlanDistribution,
+  type CategoryBreakdown,
+} from "~/routes/admin";
+import { useToast } from "~/components/ui/toast";
 
 // ── Colour palette ────────────────────────────────────────────────────────────
 const PLAN_COLORS: Record<string, string> = {
@@ -211,11 +221,37 @@ function ActivityChart({ data }: { data: DailyActivity[] }) {
 
 // ── Main System Overview component ────────────────────────────────────────────
 export function SystemOverviewSection() {
+  const toast = useToast();
+  const qc = useQueryClient();
   const [drill, setDrill] = useState<string | null>(null);
   const metricsQuery = useQuery({
     queryKey: ["admin-system-metrics"],
     queryFn: () => getSystemMetrics(),
     refetchInterval: 30_000,
+  });
+
+  const govQuery = useQuery({
+    queryKey: ["admin-platform-governance"],
+    queryFn: () => getPlatformGovernanceOverview(),
+    refetchInterval: 30_000,
+  });
+
+  const revokeOAuthMutation = useMutation({
+    mutationFn: (tokenId: string) => revokeOAuthTokenAdmin({ data: { tokenId } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin-platform-governance"] });
+      toast.success("OAuth access token revoked.");
+    },
+    onError: (err: any) => toast.error(err?.message ?? "Failed to revoke OAuth token"),
+  });
+
+  const revokeApiTokenMutation = useMutation({
+    mutationFn: (tokenId: string) => revokeApiTokenAdmin({ data: { tokenId } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["admin-platform-governance"] });
+      toast.success("CI/Service API token revoked.");
+    },
+    onError: (err: any) => toast.error(err?.message ?? "Failed to revoke API token"),
   });
 
   const m = metricsQuery.data;
@@ -356,6 +392,194 @@ export function SystemOverviewSection() {
           {m.memories.byCategory.length === 0 && <div style={{ fontSize: 13, color: "var(--text-muted)" }}>No memories yet.</div>}
         </div>
       </div>
+
+      {/* ── Governance, Retrieval, MCP Auth, Stage 3.1 & 3.2 Operations ── */}
+      {govQuery.data && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: "18px 20px" }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", marginBottom: 10 }}>
+                AI Retrieval &amp; Cost Governance
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, fontSize: 12 }}>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Default Recall Mode</div>
+                  <div style={{ fontWeight: 700, color: "#22c55e" }}>fast (zero-LLM)</div>
+                </div>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Deep Mode Gate</div>
+                  <div style={{ fontWeight: 700, color: "var(--text)" }}>Enterprise / priorityAI</div>
+                </div>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>7d Recalls</div>
+                  <div style={{ fontWeight: 700, color: "var(--text)" }}>{govQuery.data.retrievalAndGovernance.last7dRecalls.toLocaleString()}</div>
+                </div>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>7d Tokens Consumed</div>
+                  <div style={{ fontWeight: 700, color: "var(--text)" }}>{govQuery.data.retrievalAndGovernance.last7dTokensConsumed.toLocaleString()}</div>
+                </div>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 12, fontSize: 11, color: "var(--text-muted)" }}>
+                <span>Quarantined (DLP/Cascade): <strong style={{ color: "var(--text)" }}>{govQuery.data.retrievalAndGovernance.quarantinedDlpCount}</strong></span>
+                <span>Pending Recommendations: <strong style={{ color: "var(--text)" }}>{govQuery.data.retrievalAndGovernance.pendingRecommendations}</strong></span>
+                <span>Pending JIT: <strong style={{ color: "var(--text)" }}>{govQuery.data.retrievalAndGovernance.pendingJitRequests}</strong></span>
+                <span>Merkle Snapshots: <strong style={{ color: "var(--text)" }}>{govQuery.data.retrievalAndGovernance.merkleSnapshotCount}</strong></span>
+              </div>
+            </div>
+
+            <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: "18px 20px" }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", marginBottom: 10 }}>
+                Tenant D1 Isolation &amp; Pool Health
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, fontSize: 12 }}>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Active DBs</div>
+                  <div style={{ fontWeight: 700, color: "#22c55e" }}>{govQuery.data.tenantIsolation.activeTenantDbs}</div>
+                </div>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Provisioning</div>
+                  <div style={{ fontWeight: 700, color: "#f59e0b" }}>{govQuery.data.tenantIsolation.provisioningTenantDbs}</div>
+                </div>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Archived</div>
+                  <div style={{ fontWeight: 700, color: "var(--text-muted)" }}>{govQuery.data.tenantIsolation.archivedTenantDbs}</div>
+                </div>
+                <div style={{ padding: "8px 10px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--border)" }}>
+                  <div style={{ color: "var(--text-muted)", fontSize: 11 }}>Warm Pool</div>
+                  <div style={{ fontWeight: 700, color: "var(--accent)" }}>{govQuery.data.tenantIsolation.warmPoolCount}</div>
+                </div>
+              </div>
+              <div style={{ marginTop: 10, fontSize: 11, color: "var(--text-muted)" }}>
+                Shard Workers: {govQuery.data.tenantIsolation.shardWorkers.length === 0
+                  ? "Single-DB / legacy fallback mode"
+                  : govQuery.data.tenantIsolation.shardWorkers.map((s) => `${s.shardWorkerId} (${s.activeBindingsCount} bindings, ${s.status})`).join(" · ")}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: "18px 20px" }}>
+            <div style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)" }}>
+                MCP Auth &amp; Token Governance (OAuth 2.1 RFC 9728 + CI/Service Tokens)
+              </div>
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                Metadata: <code>{govQuery.data.mcpAuth.oauthProtectedResourcePath}</code> · Clients: {govQuery.data.mcpAuth.oauthClientCount} · Active Access Tokens: {govQuery.data.mcpAuth.activeOAuthAccessTokens} · Active Refresh: {govQuery.data.mcpAuth.activeOAuthRefreshTokens}
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", marginBottom: 6 }}>Recent OAuth 2.1 Access Tokens</div>
+                {govQuery.data.mcpAuth.recentOAuthTokens.length === 0 ? (
+                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>No OAuth 2.1 tokens issued yet.</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                    {govQuery.data.mcpAuth.recentOAuthTokens.map((t) => (
+                      <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", background: "var(--surface)", borderRadius: 6, fontSize: 11 }}>
+                        <div>
+                          <div style={{ fontWeight: 600, color: "var(--text)" }}>{t.clientId.slice(0, 16)}…</div>
+                          <div style={{ color: "var(--text-muted)" }}>User: {t.userId.slice(0, 8)}… · Scopes: {t.scopes}</div>
+                        </div>
+                        <button
+                          onClick={() => revokeOAuthMutation.mutate(t.id)}
+                          disabled={revokeOAuthMutation.isPending}
+                          style={{ padding: "3px 8px", fontSize: 11, borderRadius: 4, border: "1px solid rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.1)", color: "#ef4444", cursor: "pointer" }}
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--text)", marginBottom: 6 }}>CI/Service API Tokens (Bitmask Scopes)</div>
+                {govQuery.data.mcpAuth.ciServiceTokens.length === 0 ? (
+                  <div style={{ fontSize: 11, color: "var(--text-muted)" }}>No CI/Service tokens created.</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                    {govQuery.data.mcpAuth.ciServiceTokens.map((t) => (
+                      <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 10px", background: "var(--surface)", borderRadius: 6, fontSize: 11 }}>
+                        <div>
+                          <div style={{ fontWeight: 600, color: "var(--text)" }}>{t.name} ({t.tokenPrefix ?? "lkr_"}…)</div>
+                          <div style={{ color: "var(--text-muted)" }}>Scope: {t.scopeType} · Perms: {t.permissionLabels.join(", ")}</div>
+                        </div>
+                        <button
+                          onClick={() => revokeApiTokenMutation.mutate(t.id)}
+                          disabled={revokeApiTokenMutation.isPending}
+                          style={{ padding: "3px 8px", fontSize: 11, borderRadius: 4, border: "1px solid rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.1)", color: "#ef4444", cursor: "pointer" }}
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: "18px 20px" }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", marginBottom: 8 }}>
+                Stage 3.1 Vault Offboarding &amp; Wipe Logs
+              </div>
+              {govQuery.data.stage31WipeLogs.length === 0 ? (
+                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>No control-plane wipe or offboarding events recorded yet.</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 180, overflowY: "auto" }}>
+                  {govQuery.data.stage31WipeLogs.map((log) => (
+                    <div key={log.id} style={{ padding: "6px 10px", background: "var(--surface)", borderRadius: 6, fontSize: 11 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <code style={{ color: "var(--accent)" }}>{log.action}</code>
+                        <span style={{ color: "var(--text-muted)" }}>{new Date(log.createdAt).toLocaleString()}</span>
+                      </div>
+                      <div style={{ color: "var(--text-muted)", marginTop: 2 }}>
+                        Org: {log.orgId ?? "—"} · Target: {log.targetId ?? "—"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 12, padding: "18px 20px" }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text)", marginBottom: 8 }}>
+                Stage 3.2 WorkOS SSO &amp; SCIM Webhook Health
+              </div>
+              <div style={{ display: "flex", gap: 12, fontSize: 11, color: "var(--text-muted)", marginBottom: 10 }}>
+                <span>Deduped/Logged Events: <strong style={{ color: "#22c55e" }}>{govQuery.data.stage32Workos.totalEvents}</strong></span>
+                <span>SSO Orgs: <strong style={{ color: "var(--text)" }}>{govQuery.data.stage32Workos.ssoOrgs.length}</strong></span>
+              </div>
+              {govQuery.data.stage32Workos.ssoOrgs.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 10 }}>
+                  {govQuery.data.stage32Workos.ssoOrgs.map((o) => (
+                    <div key={o.orgId} style={{ padding: "5px 8px", background: "var(--surface)", borderRadius: 6, fontSize: 11, display: "flex", justifyContent: "space-between" }}>
+                      <span><strong>{o.orgName}</strong> ({o.domains.join(", ") || "no domains"})</span>
+                      <span style={{ color: o.isActive ? "#22c55e" : "var(--text-muted)" }}>
+                        {o.isActive ? "SSO Active" : "Inactive"} · {o.scimEnabled ? "SCIM On" : "SCIM Off"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {govQuery.data.stage32Workos.recentEvents.length === 0 ? (
+                <div style={{ fontSize: 11, color: "var(--text-muted)" }}>No WorkOS webhook events received yet.</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 120, overflowY: "auto" }}>
+                  {govQuery.data.stage32Workos.recentEvents.slice(0, 8).map((ev) => (
+                    <div key={ev.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, padding: "4px 8px", background: "var(--surface)", borderRadius: 4 }}>
+                      <code>{ev.eventType}</code>
+                      <span style={{ color: "var(--text-muted)" }}>{ev.workosOrgId ?? "—"} · {new Date(ev.processedAt).toLocaleDateString()}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Top actions ── */}
       {m.activity.topActions.length > 0 && (

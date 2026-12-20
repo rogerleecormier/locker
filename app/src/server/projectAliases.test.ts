@@ -168,7 +168,7 @@ describe("verifyVaultAccess — alias resolution path", () => {
     const result = await verifyVaultAccess(db, "user-1", "/home/user/my-app");
     expect(result.allowed).toBe(true);
     expect(result.orgId).toBe("org-1");
-    expect(result.userPlan).toBe("business");
+    expect(result.userPlan).toBe("team");
   });
 
   it("denies access when alias resolves to an org key the user is not a member of", async () => {
@@ -197,7 +197,7 @@ describe("verifyVaultAccess — alias resolution path", () => {
     const result = await verifyVaultAccess(db, "user-1", "personal");
     expect(result.allowed).toBe(true);
     expect(result.orgId).toBeNull();
-    expect(result.userPlan).toBe("free");
+    expect(result.userPlan).toBe("sandbox");
   });
 
   it("resolves a git remote URL to a team scope and checks team membership", async () => {

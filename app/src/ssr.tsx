@@ -15,8 +15,10 @@ import { hashToken } from "./server/crypto";
 import { archiveContradictingMemories } from "./server/memoryFunctions";
 import { isEncrypted, decrypt, deriveUserKey, getOrCreateVaultKey, decryptEphemeral, EphemeralPlaintext } from "./server/crypto";
 import { logAudit } from "./server/enterprise";
-import { handlePaddleWebhook } from "./server/billing";
-import { handleWebhookRequest } from "./server/webhooks";
+import { handleStripeWebhook } from "./server/billing";
+import { handleWebhookRequest, processWebhookExtractionJob } from "./server/webhooks";
+import { handleWorkosWebhook } from "./server/workos";
+import { processPrGatekeeperJob } from "./routes/api/cicd/gatekeeper";
 import {
   isStaticPath,
   checkIpRateLimit,
@@ -216,8 +218,8 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
       return handleExportRequest(request, env);
     }
 
-    if (url.pathname === "/api/webhooks/paddle" && request.method === "POST") {
-      return handlePaddleWebhook(request, env);
+    if (url.pathname === "/api/webhooks/stripe" && request.method === "POST") {
+      return handleStripeWebhook(request, env);
     }
 
     if (url.pathname === "/api/webhooks/github" && request.method === "POST") {
@@ -226,6 +228,10 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
 
     if (url.pathname === "/api/webhooks/linear" && request.method === "POST") {
       return handleWebhookRequest(request, env, "linear");
+    }
+
+    if (url.pathname === "/api/webhooks/workos" && request.method === "POST") {
+      return handleWorkosWebhook(request, env);
     }
 
 
@@ -253,48 +259,26 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
       return response;
     }
 
-    // OAuth 2.0 protected resource metadata (RFC 9728).
-    // Claude fetches /.well-known/oauth-protected-resource[/<path>] to discover the auth server.
-    if (url.pathname === "/.well-known/oauth-protected-resource" ||
-        url.pathname.startsWith("/.well-known/oauth-protected-resource/")) {
-      return Response.json({
-        resource: `${url.origin}/api/mcp`,
-        authorization_servers: [url.origin],
-        bearer_methods_supported: ["header"],
-        resource_documentation: `${url.origin}/connect`,
-      });
+    // OAuth 2.1 / RFC 9728 Protected Resource Metadata / RFC 8414 Authorization Server Metadata.
+    // Handled directly by @better-auth/mcp + @better-auth/cimd.
+    if (
+      url.pathname === "/.well-known/oauth-protected-resource" ||
+      url.pathname.startsWith("/.well-known/oauth-protected-resource/") ||
+      url.pathname === "/.well-known/oauth-authorization-server" ||
+      url.pathname.startsWith("/.well-known/oauth-authorization-server/") ||
+      url.pathname === "/.well-known/openid-configuration" ||
+      url.pathname === "/api/auth/.well-known/openid-configuration"
+    ) {
+      const auth = await createAuth(env);
+      return auth.handler(request);
     }
 
-    // OAuth 2.0 authorization server metadata (RFC 8414).
-    // Serve this ourselves rather than proxying to avoid routing issues.
-    // Claude uses this to discover the authorization, token, and registration endpoints.
-    if (url.pathname === "/.well-known/oauth-authorization-server" ||
-        url.pathname === "/.well-known/oauth-authorization-server/api/auth" ||
-        url.pathname === "/.well-known/openid-configuration" ||
-        url.pathname === "/api/auth/.well-known/openid-configuration") {
-      const base = url.origin;
-      return Response.json({
-        issuer: base,
-        authorization_endpoint: `${base}/authorize`,
-        token_endpoint: `${base}/token`,
-        registration_endpoint: `${base}/register`,
-        jwks_uri: `${base}/api/auth/jwks`,
-        response_types_supported: ["code"],
-        response_modes_supported: ["query"],
-        grant_types_supported: ["authorization_code", "refresh_token"],
-        code_challenge_methods_supported: ["S256"],
-        token_endpoint_auth_methods_supported: ["none"],
-        scopes_supported: ["openid", "profile", "email", "offline_access", "openid:mcp:recall", "openid:mcp:commit", "openid:mcp:update", "openid:mcp:delete"],
-        subject_types_supported: ["public"],
-        id_token_signing_alg_values_supported: ["RS256"],
-        resource_indicators_supported: true,
-      });
-    }
-
-    // Claude constructs OAuth paths from the issuer URL instead of using discovery.
-    // Rewrite the URL in-process to the better-auth OAuth2 endpoints.
-    if (url.pathname === "/authorize" || url.pathname === "/token" || url.pathname === "/register") {
-      const segment = url.pathname === "/authorize" ? "authorize" : url.pathname === "/register" ? "register" : "token";
+    // Rewrite root /authorize and /token paths to Better Auth's OAuth 2.1 endpoints,
+    // enforcing strict S256 PKCE checks before forwarding.
+    // Note: /register (RFC 7591 DCR) is intentionally not intercepted; MCP clients
+    // authenticate via Client ID Metadata Documents (CIMD / @better-auth/cimd).
+    if (url.pathname === "/authorize" || url.pathname === "/token") {
+      const segment = url.pathname === "/authorize" ? "authorize" : "token";
 
       // ── OAuth 2.1 PKCE enforcement (CVE-2025-4144) ───────────────────────────
       // Reject before reading the body or touching the upstream provider so that
@@ -317,31 +301,6 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
         if (!pkce.ok) return pkce.response;
       }
 
-      // Intercept dynamic client registration (RFC 7591) for known clients.
-      // Claude always tries to register dynamically, but we keep allowDynamicClientRegistration=false
-      // for security. Instead, we detect Claude's known redirect URI and return the pre-registered
-      // client credentials so Claude can proceed without actually creating a new DB entry.
-      if (segment === "register" && env.CLAUDE_CLIENT_ID && request.method === "POST") {
-        try {
-          const parsed = JSON.parse(bodyText || "{}") as { redirect_uris?: string[] };
-          const redirectUris: string[] = parsed.redirect_uris ?? [];
-          if (redirectUris.includes("https://claude.ai/api/mcp/auth_callback")) {
-            console.log(`[oauth/register] returning pre-registered Claude client`);
-            return Response.json({
-              client_id: env.CLAUDE_CLIENT_ID,
-              redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
-              grant_types: ["authorization_code", "refresh_token"],
-              response_types: ["code"],
-              token_endpoint_auth_method: "none",
-              client_name: "Claude",
-              scope: "openid profile email offline_access openid:mcp:recall openid:mcp:commit openid:mcp:update openid:mcp:delete",
-            }, { status: 201 });
-          }
-        } catch {
-          // malformed body — fall through to better-auth which will 403
-        }
-      }
-
       const rewritten = new Request(
         `${url.origin}/api/auth/oauth2/${segment}${url.search}`,
         {
@@ -351,30 +310,7 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
         },
       );
       const auth = await createAuth(env);
-      const response = await auth.handler(rewritten);
-      const text = await response.clone().text();
-
-      // For token responses, normalize to strict RFC 6749 shape
-      if (segment === "token" && response.ok) {
-        try {
-          const data = JSON.parse(text) as Record<string, unknown>;
-          // Strip non-standard fields; keep Bearer and id_token (now using RS256 for OIDC validation by Claude)
-          const cleaned = {
-            access_token: data.access_token,
-            token_type: "Bearer",
-            expires_in: data.expires_in,
-            ...(data.refresh_token ? { refresh_token: data.refresh_token } : {}),
-            ...(data.id_token ? { id_token: data.id_token } : {}),
-            scope: data.scope,
-          };
-          const headers = new Headers(response.headers);
-          headers.set("Content-Type", "application/json");
-          return new Response(JSON.stringify(cleaned), { status: response.status, headers });
-        } catch {
-          // Fall through to original response on parse error
-        }
-      }
-      return response;
+      return auth.handler(rewritten);
     }
 
     const ua = request.headers.get("user-agent") ?? "";
@@ -391,9 +327,19 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
     const db = drizzle(env.DB, { schema: { memories } });
     for (const message of batch.messages) {
       try {
-        const { userId, newFact, embedding, projectKey } = message.body as ArchiveMessage;
-        console.log(`[queue] Processing contradiction check for user ${userId}: "${newFact.slice(0, 50)}..."`);
-        await archiveContradictingMemories(db, env, userId, newFact, embedding, projectKey ?? undefined);
+        const body = message.body as ArchiveMessage;
+        if (body.type === "webhook_extract") {
+          console.log(`[queue] Processing ${body.source} webhook rule extraction for user ${body.userId}`);
+          await processWebhookExtractionJob(env, body);
+        } else if (body.type === "pr_gatekeeper") {
+          console.log(`[queue] Processing PR Policy Gatekeeper analysis for user ${body.userId}`);
+          const result = await processPrGatekeeperJob(env, body);
+          console.log(`[queue] PR Gatekeeper result for user ${body.userId}: pass=${result.pass}`);
+        } else {
+          const { userId, newFact, embedding, projectKey } = body;
+          console.log(`[queue] Processing contradiction check for user ${userId}: "${newFact.slice(0, 50)}..."`);
+          await archiveContradictingMemories(db, env, userId, newFact, embedding, projectKey ?? undefined);
+        }
       } catch (err) {
         console.error("[queue] Failed to process message:", err);
       }

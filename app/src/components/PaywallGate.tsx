@@ -1,19 +1,21 @@
-import { PLANS, PLAN_ORDER, FEATURE_DESCRIPTIONS, type PlanId, type PlanFeatures } from "~/lib/plans";
+import { PLANS, PLAN_ORDER, FEATURE_DESCRIPTIONS, type PlanId, type PlanFeatures, type BillingInterval } from "~/lib/plans";
 import { LockerPadlock } from "~/components/LockerLogo";
 import { useState, useEffect, useRef } from "react";
 
 export function PlanBadge({ plan }: { plan: PlanId }) {
   const styles: Record<PlanId, React.CSSProperties> = {
-    free: { color: "var(--text-muted)", background: "var(--surface2)", border: "1px solid var(--border)" },
-    business: { color: "#a855f7", background: "rgba(168,85,247,0.12)", border: "1px solid rgba(168,85,247,0.3)" },
-    business_comp: { color: "#a855f7", background: "rgba(168,85,247,0.12)", border: "1px solid rgba(168,85,247,0.3)" },
+    sandbox: { color: "var(--text-muted)", background: "var(--surface2)", border: "1px solid var(--border)" },
+    team: { color: "#a855f7", background: "rgba(168,85,247,0.12)", border: "1px solid rgba(168,85,247,0.3)" },
+    team_comp: { color: "#a855f7", background: "rgba(168,85,247,0.12)", border: "1px solid rgba(168,85,247,0.3)" },
+    scale: { color: "#06b6d4", background: "rgba(6,182,212,0.12)", border: "1px solid rgba(6,182,212,0.3)" },
     enterprise: { color: "#f59e0b", background: "rgba(245,158,11,0.12)", border: "1px solid rgba(245,158,11,0.3)" },
   };
   const labels: Record<PlanId, string> = {
-    free: "Personal",
-    business: "Business",
-    business_comp: "Business",
-    enterprise: "Enterprise",
+    sandbox: "Sandbox",
+    team: "Team / Agency",
+    team_comp: "Team (Comp)",
+    scale: "Scale / Compliance",
+    enterprise: "Enterprise BYOC",
   };
   return (
     <span style={{
@@ -31,12 +33,20 @@ export function PlanBadge({ plan }: { plan: PlanId }) {
 }
 
 export function RequiredPlanChip({ plan }: { plan: PlanId }) {
-  if (plan === "free") return null;
+  if (plan === "sandbox") return null;
   const colors: Record<PlanId, string> = {
-    free: "transparent",
-    business: "#a855f7",
-    business_comp: "#a855f7",
+    sandbox: "transparent",
+    team: "#a855f7",
+    team_comp: "#a855f7",
+    scale: "#06b6d4",
     enterprise: "#f59e0b",
+  };
+  const labels: Record<PlanId, string> = {
+    sandbox: "",
+    team: "Team",
+    team_comp: "Team",
+    scale: "Scale",
+    enterprise: "Enterprise BYOC",
   };
   return (
     <span style={{
@@ -51,7 +61,7 @@ export function RequiredPlanChip({ plan }: { plan: PlanId }) {
       marginLeft: 4,
       verticalAlign: "middle",
     }}>
-      {plan === "business" ? "Business" : "Enterprise"}
+      {labels[plan]}
     </span>
   );
 }
@@ -334,6 +344,7 @@ export function PlanCard({
   isAdmin = false,
   isLoggedIn = true,
   upgradesEnabled = true,
+  billingInterval = "monthly",
 }: {
   plan: typeof PLANS[PlanId];
   isCurrentPlan: boolean;
@@ -341,30 +352,49 @@ export function PlanCard({
   isAdmin?: boolean;
   isLoggedIn?: boolean;
   upgradesEnabled?: boolean;
+  billingInterval?: BillingInterval;
 }) {
-  const coreFeaturesOrder: Array<keyof PlanFeatures> = [
-    "coreVault", "semanticSearch", "apiAccess", "cliTool", "conflictDetection", "memoryHealth", "bulkExport",
+  const sandboxFeaturesOrder: Array<keyof PlanFeatures> = [
+    "semanticSearch", "cliTool", "basicDlp", "auditLogs", "coreVault", "bulkExport",
   ];
-  const collaborationFeaturesOrder: Array<keyof PlanFeatures> = [
-    "organizations", "teams", "sharedVault", "auditLogs", "usageAnalytics",
-    "customProjectKeys", "crossWorkspaceSearch", "knowledgeGraph",
+  const teamFeaturesOrder: Array<keyof PlanFeatures> = [
+    "isolatedClientVaults", "cascadeInvalidation", "recommendationQueue",
+    "webhooks", "prGatekeeper", "usageAnalytics", "knowledgeGraph",
+  ];
+  const scaleFeaturesOrder: Array<keyof PlanFeatures> = [
+    "enterpriseSSO", "scimProvisioning", "merkleAuditSnapshots",
+    "wipeCertificates", "customAbacPolicies", "siemExport", "deepRecall70B",
   ];
   const enterpriseFeaturesOrder: Array<keyof PlanFeatures> = [
-    "advancedSecurityControls", "byokEncryption", "enterpriseSSO", "dedicatedSupport", "priorityAI",
+    "byocSelfHosted", "dedicatedSupport",
   ];
 
-  const coreFeatures = coreFeaturesOrder.map(key => ({ key, included: plan.features[key] }));
-  const collaborationFeatures = collaborationFeaturesOrder.map(key => ({ key, included: plan.features[key] }));
+  const sandboxFeatures = sandboxFeaturesOrder.map(key => ({ key, included: plan.features[key] }));
+  const teamFeatures = teamFeaturesOrder.map(key => ({ key, included: plan.features[key] }));
+  const scaleFeatures = scaleFeaturesOrder.map(key => ({ key, included: plan.features[key] }));
   const enterpriseFeatures = enterpriseFeaturesOrder.map(key => ({ key, included: plan.features[key] }));
 
-  const isBusiness = plan.id === "business";
+  const isHighlighted = plan.id === "team";
+  const seatPrice = billingInterval === "annual" ? plan.annualPricePerSeat : plan.monthlyPricePerSeat;
+  const displayPrice =
+    seatPrice !== null ? `$${seatPrice}` : plan.price;
+  const displayPriceNote =
+    seatPrice === 0
+      ? "Forever"
+      : seatPrice !== null
+        ? billingInterval === "annual"
+          ? "per seat / month (billed annually)"
+          : "per seat / month"
+        : plan.priceNote;
 
   return (
     <div style={{
       background: "var(--surface)",
-      border: isBusiness
+      border: isHighlighted
         ? "2px solid rgba(168,85,247,0.5)"
-        : "1px solid var(--border)",
+        : plan.id === "scale"
+          ? "1px solid rgba(6,182,212,0.4)"
+          : "1px solid var(--border)",
       borderRadius: 12,
       padding: "24px 22px",
       display: "flex",
@@ -372,13 +402,13 @@ export function PlanCard({
       gap: 16,
       position: "relative",
     }}>
-      {isBusiness && (
+      {plan.badge && (
         <div style={{
           position: "absolute",
           top: -10,
           left: "50%",
           transform: "translateX(-50%)",
-          background: "var(--accent)",
+          background: plan.id === "scale" ? "#06b6d4" : "var(--accent)",
           color: "#fff",
           fontSize: 10,
           fontWeight: 700,
@@ -388,7 +418,7 @@ export function PlanCard({
           borderRadius: 20,
           whiteSpace: "nowrap",
         }}>
-          Recommended
+          {plan.badge}
         </div>
       )}
 
@@ -402,22 +432,21 @@ export function PlanCard({
           )}
         </div>
         <div style={{ fontSize: 28, fontWeight: 800, color: "var(--text)", letterSpacing: "-0.03em", marginTop: 8 }}>
-          {plan.price}
-          {plan.price !== "Free" && plan.price !== "Custom" && (
+          {displayPrice}
+          {seatPrice !== null && seatPrice > 0 && (
             <span style={{ fontSize: 13, fontWeight: 400, color: "var(--text-muted)" }}>/seat/mo</span>
           )}
         </div>
-        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>{plan.priceNote}</div>
+        <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>{displayPriceNote}</div>
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>Limits</div>
+        <div style={{ fontSize: 11, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 2 }}>Packaging & Limits</div>
         {[
-          ["Memories", plan.limits.maxMemories === Infinity ? "Unlimited" : plan.limits.maxMemories.toLocaleString()],
-          ["Monthly Recalls", plan.limits.maxMonthlyRecalls === Infinity ? "Unlimited" : plan.limits.maxMonthlyRecalls.toLocaleString()],
-          ["Monthly Embedding Tokens", plan.limits.maxMonthlyTokens === Infinity ? "Unlimited" : plan.limits.maxMonthlyTokens.toLocaleString()],
-          ["API Tokens", plan.limits.maxApiTokens === Infinity ? "Unlimited" : plan.limits.maxApiTokens],
-          ...(plan.id !== "free" ? [["Org Members", plan.limits.maxOrgMembers === Infinity ? "Unlimited" : String(plan.limits.maxOrgMembers)]] : []),
+          ["Vaults", plan.limits.maxVaults === Infinity ? "Unlimited Isolated" : String(plan.limits.maxVaults)],
+          ["Users / Seats", plan.limits.maxOrgMembers === Infinity ? "Per-seat (Unlimited)" : `Max ${plan.limits.maxOrgMembers}`],
+          ["Audit Retention", plan.limits.auditRetentionDays === Infinity ? "Custom / Unlimited" : `${plan.limits.auditRetentionDays} days`],
+          ["API Tokens", plan.limits.maxApiTokens === Infinity ? "Unlimited" : String(plan.limits.maxApiTokens)],
         ].map(([label, value]) => (
           <div key={label} style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
             <span style={{ color: "var(--text-muted)" }}>{label}</span>
@@ -427,21 +456,28 @@ export function PlanCard({
       </div>
 
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 1 }}>
-        {plan.id === "free" ? (
-          <FeatureList features={coreFeatures} plan={plan} />
-        ) : plan.id === "enterprise" ? (
+        {plan.id === "sandbox" ? (
+          <FeatureList features={sandboxFeatures} plan={plan} />
+        ) : plan.id === "team" || plan.id === "team_comp" ? (
           <>
             <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500, lineHeight: 1.4, marginBottom: 4 }}>
-              Everything in <strong style={{ color: "#a855f7" }}>Business</strong>, plus:
+              Everything in <strong style={{ color: "var(--text)" }}>Sandbox</strong>, plus:
             </div>
-            <FeatureList features={enterpriseFeatures} plan={plan} />
+            <FeatureList features={teamFeatures} plan={plan} />
+          </>
+        ) : plan.id === "scale" ? (
+          <>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500, lineHeight: 1.4, marginBottom: 4 }}>
+              Everything in <strong style={{ color: "#a855f7" }}>Team / Agency Core</strong>, plus:
+            </div>
+            <FeatureList features={scaleFeatures} plan={plan} />
           </>
         ) : (
           <>
             <div style={{ fontSize: 12, color: "var(--text-muted)", fontWeight: 500, lineHeight: 1.4, marginBottom: 4 }}>
-              Everything in <strong style={{ color: "var(--accent)" }}>Personal</strong>, plus:
+              Everything in <strong style={{ color: "#06b6d4" }}>Scale / Compliance</strong>, plus:
             </div>
-            <FeatureList features={collaborationFeatures} plan={plan} />
+            <FeatureList features={enterpriseFeatures} plan={plan} />
           </>
         )}
       </div>
@@ -450,7 +486,29 @@ export function PlanCard({
         <div style={{ marginTop: 4 }}>
           {isAdmin ? (
             <AdminUpgradeButton label={`Upgrade to ${plan.label}`} />
-          ) : plan.id === "free" && !isLoggedIn ? (
+          ) : plan.id === "enterprise" ? (
+            <a
+              href={upgradesEnabled ? "mailto:enterprise@locker.rcormier.dev?subject=Enterprise%20BYOC%20Inquiry" : undefined}
+              onClick={!upgradesEnabled ? (e) => e.preventDefault() : undefined}
+              style={{
+                display: "block",
+                textAlign: "center",
+                width: "100%",
+                padding: "10px 0",
+                background: "transparent",
+                border: upgradesEnabled ? "1px solid rgba(245,158,11,0.4)" : "1px solid var(--border)",
+                color: upgradesEnabled ? "#f59e0b" : "var(--text-muted)",
+                fontWeight: 600,
+                fontSize: 13,
+                borderRadius: 8,
+                textDecoration: "none",
+                cursor: upgradesEnabled ? "pointer" : "not-allowed",
+                opacity: upgradesEnabled ? 1 : 0.6,
+              }}
+            >
+              Contact Sales →
+            </a>
+          ) : plan.id === "sandbox" && !isLoggedIn ? (
             <button
               onClick={onSelect}
               style={{
@@ -465,27 +523,27 @@ export function PlanCard({
                 cursor: "pointer",
               }}
             >
-              Sign Up
+              Sign Up Free
             </button>
           ) : plan.available ? (
             <div style={{ position: "relative" }} className="group">
               <button
                 onClick={upgradesEnabled ? onSelect : undefined}
-                disabled={!upgradesEnabled}
+                disabled={!upgradesEnabled || !onSelect}
                 style={{
                   width: "100%",
                   padding: "10px 0",
-                  background: upgradesEnabled && isBusiness ? "var(--accent)" : "var(--surface2)",
-                  border: upgradesEnabled && isBusiness ? "none" : "1px solid var(--border)",
-                  color: upgradesEnabled && isBusiness ? "#fff" : "var(--text-muted)",
+                  background: upgradesEnabled && isHighlighted ? "var(--accent)" : "var(--surface2)",
+                  border: upgradesEnabled && isHighlighted ? "none" : "1px solid var(--border)",
+                  color: upgradesEnabled && isHighlighted ? "#fff" : "var(--text-muted)",
                   fontWeight: 600,
                   fontSize: 13,
                   borderRadius: 8,
-                  cursor: upgradesEnabled ? "pointer" : "not-allowed",
+                  cursor: upgradesEnabled && onSelect ? "pointer" : "not-allowed",
                   opacity: upgradesEnabled ? 1 : 0.6,
                 }}
               >
-                {plan.id === "free" ? "Downgrade to" : "Upgrade to"} {plan.label}
+                {plan.id === "sandbox" ? "Downgrade to" : "Upgrade to"} {plan.label}
               </button>
               {!upgradesEnabled && (
                 <div style={{
@@ -506,8 +564,7 @@ export function PlanCard({
                   pointerEvents: "none",
                   opacity: 0,
                 }} className="group-hover:opacity-100 transition-opacity">
-                  {plan.id === "business" ? "Business" : "Enterprise"} plan upgrades are disabled.{" "}
-                  Enable in <strong style={{ color: "var(--accent)" }}>Site Admin → Site Configuration</strong>.
+                  Plan upgrades are disabled. Enable in <strong style={{ color: "var(--accent)" }}>Site Admin → Site Configuration</strong>.
                 </div>
               )}
             </div>

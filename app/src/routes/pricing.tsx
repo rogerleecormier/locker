@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { PLANS, SELF_SERVE_PLAN_ORDER } from "~/lib/plans";
+import { PLANS, SELF_SERVE_PLAN_ORDER, type BillingInterval } from "~/lib/plans";
 import { PlanCard } from "~/components/PaywallGate";
 import { useBillingData } from "~/routes/billing";
 
@@ -10,6 +11,7 @@ export const Route = createFileRoute("/pricing")({
 function PricingPage() {
   const navigate = useNavigate();
   const { data: billing } = useBillingData();
+  const [billingInterval, setBillingInterval] = useState<BillingInterval>("monthly");
 
   return (
     <div>
@@ -35,19 +37,54 @@ function PricingPage() {
         <h1 style={{ fontSize: 40, fontWeight: 800, letterSpacing: "-0.04em", color: "var(--text)", marginBottom: 12, lineHeight: 1.1 }}>
           Simple, transparent pricing
         </h1>
-        <p style={{ fontSize: 16, color: "var(--text-muted)", maxWidth: 480, margin: "0 auto", lineHeight: 1.7 }}>
-          Start free. Upgrade when your team is ready for shared memory vaults and collaboration tools.
+        <p style={{ fontSize: 16, color: "var(--text-muted)", maxWidth: 520, margin: "0 auto 20px", lineHeight: 1.7 }}>
+          Predictable per-seat pricing. Start free in Sandbox, scale with isolated client vaults, or deploy self-hosted Enterprise BYOC.
         </p>
+        <div style={{ display: "inline-flex", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 10, padding: 3, gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => setBillingInterval("monthly")}
+            style={{
+              padding: "6px 14px",
+              borderRadius: 7,
+              fontSize: 12,
+              fontWeight: 600,
+              border: "none",
+              cursor: "pointer",
+              background: billingInterval === "monthly" ? "var(--accent)" : "transparent",
+              color: billingInterval === "monthly" ? "#fff" : "var(--text-muted)",
+            }}
+          >
+            Monthly
+          </button>
+          <button
+            type="button"
+            onClick={() => setBillingInterval("annual")}
+            style={{
+              padding: "6px 14px",
+              borderRadius: 7,
+              fontSize: 12,
+              fontWeight: 600,
+              border: "none",
+              cursor: "pointer",
+              background: billingInterval === "annual" ? "var(--accent)" : "transparent",
+              color: billingInterval === "annual" ? "#fff" : "var(--text-muted)",
+            }}
+          >
+            Annual (Save 17%)
+          </button>
+        </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 48 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16, marginBottom: 48 }}>
         {SELF_SERVE_PLAN_ORDER.map((planId) => (
           <PlanCard
             key={planId}
             plan={PLANS[planId]}
+            billingInterval={billingInterval}
             isCurrentPlan={false}
             isLoggedIn={false}
-            onSelect={() => planId === "free" ? navigate({ to: "/signup" }) : null}
+            onSelect={() => planId === "sandbox" ? navigate({ to: "/signup" }) : navigate({ to: "/billing" })}
             upgradesEnabled={planId === "enterprise" ? !!billing?.enableEnterprisePlans : !!billing?.enableBusinessPlans}
           />
         ))}

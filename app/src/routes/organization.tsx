@@ -28,22 +28,38 @@ import {
   credentials,
   webhookEvents,
   memories,
+  ssoConfigs,
+  ssoDomains,
+  ssoDirectoryLinks,
 } from "~/db/schema";
 import { requireSession } from "~/server/session";
 import { updateSubscriptionSeats } from "~/server/billing";
 import { addMemory, deleteMemory, getMemories, submitMemoryRecommendation, listMemoryRecommendations, reviewMemoryRecommendation, getPendingOrgInvitations } from "~/server/memoryFunctions";
 import {
   requireFeature,
+  requireOrgFeature,
   getUserEffectivePlan,
+  checkVaultLimit,
   checkOrgMemberLimit,
   checkTeamLimit,
   checkTeamMemberLimit,
   PlanGateError,
   PlanLimitError,
 } from "~/server/planGate";
+import {
+  createWorkosOrganization,
+  generateWorkosPortalLink,
+} from "~/server/workos";
 import { PaywallGate } from "~/components/PaywallGate";
+import {
+  previewVaultOffboardingService,
+  executeVaultOffboardingService,
+  renderPrintableWipeCertificateHtml,
+  type OffboardingPreview,
+  type WipeCertificate,
+} from "~/server/offboarding";
 import type { CloudflareEnv } from "~/types/cloudflare";
-import type { PlanId } from "~/lib/plans";
+import { planHasFeature, resolvePlan, type PlanId } from "~/lib/plans";
 
 type CFContext = { cloudflare: { env: CloudflareEnv; ctx: ExecutionContext } };
 
@@ -141,11 +157,11 @@ export const createOrganizationSelfServe = createServerFn({ method: "POST" })
     const { env } = (context as unknown as CFContext).cloudflare;
     const user = await requireSession(env);
     const db = drizzle(env.DB, { schema: { organizations, organizationMembers, orgQuotas } });
-    await requireFeature(db, user.id, "organizations");
+    const { planId } = await checkVaultLimit(db, user.id, env);
     const orgId = `org_${crypto.randomUUID().replace(/-/g, "")}`;
-    await db.insert(organizations).values({ id: orgId, name: data.name, plan: "free", createdAt: Date.now() });
+    await db.insert(organizations).values({ id: orgId, name: data.name, plan: planId, createdAt: Date.now() });
     await db.insert(organizationMembers).values({ orgId, userId: user.id, role: "owner", joinedAt: Date.now() });
-    await db.insert(orgQuotas).values({ orgId, plan: "business", monthlyMemories: 10000, monthlyRecalls: 50000, monthlyCommits: 10000 });
+    await db.insert(orgQuotas).values({ orgId, plan: planId, monthlyMemories: 100000, monthlyRecalls: 1000000, monthlyCommits: 100000 });
     return { success: true, orgId };
   });
 
@@ -302,7 +318,10 @@ export const addTeamMemberByEmail = createServerFn({ method: "POST" })
     const orgMemberRow = await db.select().from(organizationMembers)
       .where(and(eq(organizationMembers.orgId, orgId), eq(organizationMembers.userId, targetUser.id))).limit(1).all();
     const addedToOrg = orgMemberRow.length === 0;
-    if (addedToOrg) await db.insert(organizationMembers).values({ orgId, userId: targetUser.id, role: "member", joinedAt: Date.now() });
+    if (addedToOrg) {
+      await checkOrgMemberLimit(db, orgId, user.id);
+      await db.insert(organizationMembers).values({ orgId, userId: targetUser.id, role: "member", joinedAt: Date.now() });
+    }
     const existing = await db.select().from(teamMembers)
       .where(and(eq(teamMembers.teamId, data.teamId), eq(teamMembers.userId, targetUser.id))).limit(1).all();
     if (existing.length > 0) throw new Error("User is already a member of this team");
@@ -423,6 +442,341 @@ export const getWebhookEventLog = createServerFn({ method: "GET" })
       .all();
 
     return { events: rows ?? [] };
+  });
+
+export const previewVaultOffboarding = createServerFn({ method: "POST" })
+  .inputValidator((data: unknown): { orgId: string } => {
+    const d = data as { orgId?: string };
+    if (!d?.orgId || typeof d.orgId !== "string") throw new Error("orgId is required");
+    return { orgId: d.orgId };
+  })
+  .handler(async ({ data, context }): Promise<OffboardingPreview> => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    const user = await requireSession(env);
+    return previewVaultOffboardingService(env, user.id, data.orgId);
+  });
+
+export const executeVaultOffboarding = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: unknown): {
+      orgId: string;
+      confirmationName: string;
+      confirmPhrase: string;
+      totpCode?: string;
+    } => {
+      const d = data as {
+        orgId?: string;
+        confirmationName?: string;
+        confirmPhrase?: string;
+        totpCode?: string;
+      };
+      if (!d?.orgId || typeof d.orgId !== "string") throw new Error("orgId is required");
+      if (!d?.confirmationName || typeof d.confirmationName !== "string") {
+        throw new Error("confirmationName is required");
+      }
+      if (!d?.confirmPhrase || typeof d.confirmPhrase !== "string") {
+        throw new Error("confirmPhrase is required");
+      }
+      return {
+        orgId: d.orgId,
+        confirmationName: d.confirmationName,
+        confirmPhrase: d.confirmPhrase,
+        totpCode: typeof d.totpCode === "string" ? d.totpCode : undefined,
+      };
+    },
+  )
+  .handler(
+    async ({
+      data,
+      context,
+    }): Promise<{ certificate: WipeCertificate; printableHtml: string }> => {
+      const { env } = (context as unknown as CFContext).cloudflare;
+      const user = await requireSession(env);
+      const req = getRequest();
+      const ipAddress =
+        req?.headers.get("cf-connecting-ip") ?? req?.headers.get("x-forwarded-for") ?? null;
+      const userAgent = req?.headers.get("user-agent") ?? null;
+
+      const certificate = await executeVaultOffboardingService(env, user.id, {
+        ...data,
+        ipAddress,
+        userAgent,
+      });
+      return {
+        certificate,
+        printableHtml: renderPrintableWipeCertificateHtml(certificate),
+      };
+    },
+  );
+
+export const getWorkosSsoConfig = createServerFn({ method: "POST" })
+  .inputValidator((data: { orgId: string }) => {
+    if (!data?.orgId) throw new Error("orgId is required");
+    return data;
+  })
+  .handler(async ({ data, context }) => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    const user = await requireSession(env);
+    const db = drizzle(env.DB);
+    const isAdmin = await verifyOrgAdminHelper(db, user.id, data.orgId);
+    if (!isAdmin) throw new Error("Forbidden: Organization admin role required");
+    await requireOrgFeature(db, data.orgId, "enterpriseSSO");
+
+    const config = await db
+      .select()
+      .from(ssoConfigs)
+      .where(eq(ssoConfigs.orgId, data.orgId))
+      .limit(1)
+      .get();
+    const domains = await db
+      .select({ id: ssoDomains.id, domain: ssoDomains.domain, verified: ssoDomains.verified })
+      .from(ssoDomains)
+      .where(eq(ssoDomains.orgId, data.orgId))
+      .all();
+
+    let orgTeams: Array<{ id: string; name: string }> = [];
+    try {
+      orgTeams = await db
+        .select({ id: teams.id, name: teams.name })
+        .from(teams)
+        .where(eq(teams.orgId, data.orgId))
+        .all();
+    } catch { orgTeams = []; }
+
+    let directoryLinks: Array<{
+      userId: string;
+      email: string;
+      status: string;
+      deprovisionedAt: number | null;
+      deprovisionReason: string | null;
+    }> = [];
+    try {
+      directoryLinks = await db
+        .select({
+          userId: ssoDirectoryLinks.userId,
+          email: ssoDirectoryLinks.email,
+          status: ssoDirectoryLinks.status,
+          deprovisionedAt: ssoDirectoryLinks.deprovisionedAt,
+          deprovisionReason: ssoDirectoryLinks.deprovisionReason,
+        })
+        .from(ssoDirectoryLinks)
+        .where(eq(ssoDirectoryLinks.orgId, data.orgId))
+        .all();
+    } catch { directoryLinks = []; }
+
+    let parsedGroupMapping: Record<string, string> = {};
+    if (config?.scimGroupMapping) {
+      try {
+        const parsed = JSON.parse(config.scimGroupMapping);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          parsedGroupMapping = parsed;
+        }
+      } catch { parsedGroupMapping = {}; }
+    }
+
+    return {
+      configured: Boolean(config?.workosOrganizationId),
+      isActive: Boolean(config?.isActive),
+      enforced: Boolean(config?.enforced),
+      scimEnabled: Boolean(config?.scimEnabled),
+      workosOrganizationId: config?.workosOrganizationId ?? null,
+      workosConnectionId: config?.workosConnectionId ?? null,
+      workosDirectoryId: config?.workosDirectoryId ?? null,
+      scimRootGroupId: config?.scimRootGroupId ?? "",
+      scimGroupMapping: parsedGroupMapping,
+      orgTeams,
+      directoryLinks,
+      domains,
+    };
+  });
+
+export const getOrgDirectoryLinks = createServerFn({ method: "POST" })
+  .inputValidator((data: { orgId: string }) => {
+    if (!data?.orgId) throw new Error("orgId is required");
+    return data;
+  })
+  .handler(async ({ data, context }) => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    const user = await requireSession(env);
+    const db = drizzle(env.DB);
+    const isAdmin = await verifyOrgAdminHelper(db, user.id, data.orgId);
+    if (!isAdmin) throw new Error("Forbidden: Organization admin role required");
+
+    try {
+      const links = await db
+        .select({
+          userId: ssoDirectoryLinks.userId,
+          email: ssoDirectoryLinks.email,
+          status: ssoDirectoryLinks.status,
+          deprovisionedAt: ssoDirectoryLinks.deprovisionedAt,
+          deprovisionReason: ssoDirectoryLinks.deprovisionReason,
+          updatedAt: ssoDirectoryLinks.updatedAt,
+        })
+        .from(ssoDirectoryLinks)
+        .where(eq(ssoDirectoryLinks.orgId, data.orgId))
+        .all();
+      return { links };
+    } catch {
+      return { links: [] };
+    }
+  });
+
+export const saveWorkosSsoSettings = createServerFn({ method: "POST" })
+  .inputValidator(
+    (data: {
+      orgId: string;
+      domains: string[];
+      enforced: boolean;
+      scimRootGroupId?: string;
+      scimGroupMapping?: Record<string, string>;
+    }) => {
+      if (!data?.orgId) throw new Error("orgId is required");
+      return {
+        orgId: data.orgId,
+        domains: Array.isArray(data.domains) ? data.domains : [],
+        enforced: Boolean(data.enforced),
+        scimRootGroupId: data.scimRootGroupId?.trim() || null,
+        scimGroupMapping: data.scimGroupMapping ?? undefined,
+      };
+    },
+  )
+  .handler(async ({ data, context }) => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    const user = await requireSession(env);
+    const db = drizzle(env.DB);
+    const isAdmin = await verifyOrgAdminHelper(db, user.id, data.orgId);
+    if (!isAdmin) throw new Error("Forbidden: Organization admin role required");
+    await requireOrgFeature(db, data.orgId, "enterpriseSSO");
+
+    const now = Date.now();
+    const cleanedDomains = Array.from(
+      new Set(
+        data.domains
+          .map((d) => d.trim().toLowerCase())
+          .filter((d) => d.length > 0 && d.includes(".") && !/\s/.test(d)),
+      ),
+    );
+
+    const existing = await db
+      .select()
+      .from(ssoConfigs)
+      .where(eq(ssoConfigs.orgId, data.orgId))
+      .limit(1)
+      .get();
+
+    const serializedGroupMapping = data.scimGroupMapping
+      ? JSON.stringify(data.scimGroupMapping)
+      : undefined;
+
+    if (existing) {
+      await db
+        .update(ssoConfigs)
+        .set({
+          provider: "workos",
+          enforced: data.enforced,
+          scimRootGroupId: data.scimRootGroupId,
+          ...(serializedGroupMapping !== undefined ? { scimGroupMapping: serializedGroupMapping } : {}),
+          updatedAt: now,
+        })
+        .where(eq(ssoConfigs.orgId, data.orgId));
+    } else {
+      await db.insert(ssoConfigs).values({
+        id: crypto.randomUUID(),
+        orgId: data.orgId,
+        provider: "workos",
+        isActive: false,
+        enforced: data.enforced,
+        scimEnabled: false,
+        scimRootGroupId: data.scimRootGroupId,
+        scimGroupMapping: serializedGroupMapping ?? null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await db.delete(ssoDomains).where(eq(ssoDomains.orgId, data.orgId));
+    for (const domain of cleanedDomains) {
+      await db.insert(ssoDomains).values({
+        id: crypto.randomUUID(),
+        orgId: data.orgId,
+        domain,
+        verified: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    return { ok: true, domains: cleanedDomains };
+  });
+
+export const createWorkosPortalLink = createServerFn({ method: "POST" })
+  .inputValidator((data: { orgId: string; intent: "sso" | "dsync" }) => {
+    if (!data?.orgId) throw new Error("orgId is required");
+    if (data.intent !== "sso" && data.intent !== "dsync") throw new Error("Invalid intent");
+    return data;
+  })
+  .handler(async ({ data, context }) => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    const user = await requireSession(env);
+    const db = drizzle(env.DB);
+    const isAdmin = await verifyOrgAdminHelper(db, user.id, data.orgId);
+    if (!isAdmin) throw new Error("Forbidden: Organization admin role required");
+    await requireOrgFeature(db, data.orgId, "enterpriseSSO");
+
+    const orgRow = await db
+      .select({ id: organizations.id, name: organizations.name })
+      .from(organizations)
+      .where(eq(organizations.id, data.orgId))
+      .limit(1)
+      .get();
+    if (!orgRow) throw new Error("Organization not found");
+
+    const config = await db
+      .select()
+      .from(ssoConfigs)
+      .where(eq(ssoConfigs.orgId, data.orgId))
+      .limit(1)
+      .get();
+
+    let workosOrgId = config?.workosOrganizationId ?? null;
+    if (!workosOrgId) {
+      const domainRows = await db
+        .select({ domain: ssoDomains.domain })
+        .from(ssoDomains)
+        .where(eq(ssoDomains.orgId, data.orgId))
+        .all();
+      const created = await createWorkosOrganization(env, {
+        name: orgRow.name,
+        domains: domainRows.map((d) => d.domain),
+      });
+      workosOrgId = created.id;
+      const now = Date.now();
+      if (config) {
+        await db
+          .update(ssoConfigs)
+          .set({ provider: "workos", workosOrganizationId: workosOrgId, updatedAt: now })
+          .where(eq(ssoConfigs.orgId, data.orgId));
+      } else {
+        await db.insert(ssoConfigs).values({
+          id: crypto.randomUUID(),
+          orgId: data.orgId,
+          provider: "workos",
+          workosOrganizationId: workosOrgId,
+          isActive: false,
+          enforced: false,
+          scimEnabled: false,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    const returnUrl = `${env.BETTER_AUTH_URL}/organization?tab=security`;
+    return generateWorkosPortalLink(env, {
+      organizationId: workosOrgId,
+      intent: data.intent,
+      returnUrl,
+    });
   });
 
 // ── shared UI components (used here and by admin-page) ────────────────────
@@ -627,7 +981,7 @@ function OrganizationPage() {
     );
   }
 
-  if (planId === "free") {
+  if (planId === "free" && orgs.length === 0) {
     return (
       <div className="flex-1 min-h-screen bg-background">
         <PageHeader
@@ -636,7 +990,7 @@ function OrganizationPage() {
           description="Authoritative knowledge, team recommendations, and member management for your organization."
         />
         <PageContainer>
-          <PaywallGate feature="organizations" currentPlan="free" requiredPlan="business">
+          <PaywallGate feature="organizations" currentPlan="sandbox" requiredPlan="team">
             <></>
           </PaywallGate>
           <div className="mt-8 select-none">
@@ -744,7 +1098,13 @@ function OrganizationPage() {
 function OrgVaultView({ org }: { org: any }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<"vault" | "recommendations" | "members" | "security">("vault");
+  const [activeTab, setActiveTab] = useState<"vault" | "recommendations" | "members" | "security">(() => {
+    if (typeof window !== "undefined") {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      if (t === "vault" || t === "recommendations" || t === "members" || t === "security") return t;
+    }
+    return "vault";
+  });
   const [recFact, setRecFact] = useState("");
   const [recCategory, setRecCategory] = useState<"rules" | "projects" | "references">("references");
   const [recTags, setRecTags] = useState("");
@@ -762,6 +1122,16 @@ function OrgVaultView({ org }: { org: any }) {
     queryFn: () => listMemoryRecommendations({ data: { orgId: org.id } }),
     enabled: activeTab === "recommendations",
   });
+
+  const { data: directoryData } = useQuery({
+    queryKey: ["org-directory-links", org.id],
+    queryFn: () => getOrgDirectoryLinks({ data: { orgId: org.id } }),
+    enabled: activeTab === "members" && isAdmin,
+  });
+
+  const dirStatusByUserId = new Map(
+    (directoryData?.links ?? []).map((l) => [l.userId, l]),
+  );
 
   const { data: orgMemories = [], refetch: refetchOrgMemories, isLoading: memoriesLoading } = useQuery({
     queryKey: ["org-memories", org.id],
@@ -864,11 +1234,11 @@ function OrgVaultView({ org }: { org: any }) {
             "Members",
             "View current org members and pending invitations. To invite someone new, use Admin → Organizations."
           )}
-        {isAdmin && org.plan === "enterprise" &&
+        {isAdmin &&
           tabBtn(
             "security",
             "Security",
-            "Configure Enterprise SSO (SAML/OIDC) and Bring Your Own Key (BYOK) end-to-end encryption."
+            "Configure Enterprise SSO (SAML/OIDC), SCIM Directory Sync, and Bring Your Own Key (BYOK) end-to-end encryption."
           )}
       </div>
 
@@ -1257,20 +1627,38 @@ function OrgVaultView({ org }: { org: any }) {
               <p className="text-text-muted text-xs italic">No members yet.</p>
             ) : (
               <div className="flex flex-col gap-2">
-                {org.members.map((m: any) => (
-                  <div
-                    key={m.id}
-                    className="flex justify-between items-center p-3 bg-surface2 border border-border rounded-xl text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-text">{m.name || m.email}</div>
-                      <div className="text-text-muted text-[11px] font-medium mt-0.5">{m.email}</div>
+                {org.members.map((m: any) => {
+                  const dir = dirStatusByUserId.get(m.userId ?? m.id);
+                  return (
+                    <div
+                      key={m.id}
+                      className="flex justify-between items-center p-3 bg-surface2 border border-border rounded-xl text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-text flex items-center gap-2">
+                          <span>{m.name || m.email}</span>
+                          {dir && (
+                            <Badge
+                              variant={dir.status === "active" ? "success" : "secondary"}
+                              className="h-4 text-[9px] px-1.5"
+                            >
+                              {dir.status === "active"
+                                ? "SCIM Active"
+                                : `Deactivated${dir.deprovisionedAt ? ` (${new Date(dir.deprovisionedAt).toLocaleDateString()})` : ""}`}
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="text-text-muted text-[11px] font-medium mt-0.5">
+                          {m.email}
+                          {dir?.status === "inactive" && dir.deprovisionReason ? ` · ${dir.deprovisionReason}` : ""}
+                        </div>
+                      </div>
+                      <Badge variant="accent" className="h-5 text-[9px] px-2.5 font-bold tracking-normal normal-case">
+                        {m.role}
+                      </Badge>
                     </div>
-                    <Badge variant="accent" className="h-5 text-[9px] px-2.5 font-bold tracking-normal normal-case">
-                      {m.role}
-                    </Badge>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1325,8 +1713,14 @@ function OrgVaultView({ org }: { org: any }) {
         </div>
       )}
 
-      {activeTab === "security" && isAdmin && org.plan === "enterprise" && (
-        <SecurityPanel org={org} />
+      {activeTab === "security" && isAdmin && (
+        planHasFeature(resolvePlan(org.plan), "enterpriseSSO") ? (
+          <SecurityPanel org={org} />
+        ) : (
+          <PaywallGate feature="enterpriseSSO" requiredPlan="scale" currentPlan={resolvePlan(org.plan)}>
+            {null}
+          </PaywallGate>
+        )
       )}
     </div>
   );
@@ -1525,41 +1919,436 @@ function SecurityPanel({ org }: { org: any }) {
         />
       </div>
 
-      {/* ── SSO ── */}
-      <div className="bg-surface border border-border rounded-xl p-5 shadow-xs flex flex-col gap-4">
+      {/* ── Enterprise SSO & SCIM (WorkOS) ── */}
+      <EnterpriseSsoScimPanel org={org} />
+
+      {/* ── Client Vault Offboarding & Cryptographic Shred ── */}
+      <VaultOffboardingPanel org={org} />
+    </div>
+  );
+}
+
+function VaultOffboardingPanel({ org }: { org: any }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [preview, setPreview] = useState<OffboardingPreview | null>(null);
+  const [confirmationName, setConfirmationName] = useState("");
+  const [confirmPhrase, setConfirmPhrase] = useState("");
+  const [totpCode, setTotpCode] = useState("");
+  const [result, setResult] = useState<{
+    certificate: WipeCertificate;
+    printableHtml: string;
+  } | null>(null);
+
+  const previewMutation = useMutation({
+    mutationFn: () => previewVaultOffboarding({ data: { orgId: org.id } }),
+    onSuccess: (data) => {
+      setPreview(data);
+      setModalOpen(true);
+    },
+    onError: (err: any) => {
+      toast.error(err?.message ?? "Scale or Enterprise tier required.");
+    },
+  });
+
+  const shredMutation = useMutation({
+    mutationFn: () =>
+      executeVaultOffboarding({
+        data: {
+          orgId: org.id,
+          confirmationName,
+          confirmPhrase,
+          totpCode: totpCode.trim() || undefined,
+        },
+      }),
+    onSuccess: (data) => {
+      setResult(data);
+      queryClient.invalidateQueries({ queryKey: ["orgs-and-teams"] });
+      toast.success("Client Vault shredded. Cryptographic Wipe Certificate issued.");
+    },
+    onError: (err: any) => {
+      toast.error(err?.message ?? "Cryptographic shred failed.");
+    },
+  });
+
+  const downloadJson = () => {
+    if (!result) return;
+    const blob = new Blob([JSON.stringify(result.certificate, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `locker-wipe-certificate-${result.certificate.organizationId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const openPrintablePdf = () => {
+    if (!result) return;
+    const win = window.open("", "_blank", "noopener,noreferrer");
+    if (!win) {
+      const blob = new Blob([result.printableHtml], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank");
+      return;
+    }
+    win.document.write(result.printableHtml);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
+  };
+
+  const expectedPhrase = `SHRED org:${org.id}`;
+  const isOwnerOrAdmin = org.role === "owner" || org.role === "admin";
+
+  return (
+    <div className="bg-surface border border-red-500/30 rounded-xl p-5 shadow-xs flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h3 className="text-sm font-bold text-text uppercase tracking-wider">
-            Single Sign-On (SSO)
-          </h3>
-          <p className="text-xs text-text-muted mt-1">
-            Configure SAML 2.0 (Okta, Entra ID, PingFederate) or OIDC for
-            your organization. Contact{" "}
-            <a
-              href="mailto:support@locker.app"
-              className="text-accent hover:underline"
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-red-500 uppercase tracking-wider">
+              Client Vault Offboarding &amp; Cryptographic Shred
+            </h3>
+            <Badge variant="error" className="text-[10px]">
+              Scale / Enterprise
+            </Badge>
+          </div>
+          <p className="text-xs text-text-muted mt-1 max-w-2xl">
+            Generate a final signed Merkle Audit Snapshot (active rules, approval timestamps, and
+            PR gatekeeper decision hashes), issue a Handover &amp; Cryptographic Wipe Certificate,
+            and irreversibly shred the vault&apos;s wrapped DEK, Vectorize namespace, and isolated
+            tenant D1 database.
+          </p>
+        </div>
+        {isOwnerOrAdmin && (
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => previewMutation.mutate()}
+            disabled={previewMutation.isPending}
+          >
+            {previewMutation.isPending ? "Preparing Snapshot..." : "Offboard & Shred Vault"}
+          </Button>
+        )}
+      </div>
+
+      {result && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-emerald-400 uppercase tracking-wider">
+                Wipe Certificate Issued
+              </p>
+              <p className="text-xs text-text-muted font-mono mt-0.5">
+                Merkle Root: {result.certificate.merkleRoot}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={downloadJson}>
+                Download JSON
+              </Button>
+              <Button size="sm" onClick={openPrintablePdf}>
+                Print / Save PDF
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-red-500">
+              Confirm Cryptographic Shred — {org.name}
+            </DialogTitle>
+            <DialogDescription>
+              This action is irreversible. A final signed Merkle Audit Snapshot will be captured
+              before destroying the vault DEK, Vectorize namespace, and tenant D1 database.
+            </DialogDescription>
+          </DialogHeader>
+
+          {preview && !result && (
+            <div className="flex flex-col gap-3 text-xs">
+              <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface2 p-3 border border-border">
+                <div>
+                  <span className="text-text-muted block">Active Rules</span>
+                  <span className="font-bold text-text">{preview.counts.activeRules}</span>
+                </div>
+                <div>
+                  <span className="text-text-muted block">Approvals</span>
+                  <span className="font-bold text-text">{preview.counts.approvalTimestamps}</span>
+                </div>
+                <div>
+                  <span className="text-text-muted block">Gatekeeper Hashes</span>
+                  <span className="font-bold text-text">{preview.counts.gatekeeperDecisions}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label>Type organization name ({org.name})</Label>
+                <Input
+                  value={confirmationName}
+                  onChange={(e) => setConfirmationName(e.target.value)}
+                  placeholder={org.name}
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <Label>Type confirmation phrase ({expectedPhrase})</Label>
+                <Input
+                  value={confirmPhrase}
+                  onChange={(e) => setConfirmPhrase(e.target.value)}
+                  placeholder={expectedPhrase}
+                  className="font-mono text-xs"
+                />
+              </div>
+
+              {preview.totpRequired && (
+                <div className="flex flex-col gap-1.5">
+                  <Label>2FA TOTP Code (Required)</Label>
+                  <Input
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="6-digit authenticator code"
+                    maxLength={6}
+                    className="font-mono"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {result && (
+            <div className="flex flex-col gap-3 text-xs">
+              <div className="rounded-lg bg-surface2 p-3 border border-border font-mono space-y-1">
+                <div>Certificate ID: {result.certificate.certificateId}</div>
+                <div>Vault ID: {result.certificate.vaultId}</div>
+                <div>UTC: {result.certificate.timestampUtc}</div>
+                <div className="break-all">Merkle Root: {result.certificate.merkleRoot}</div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" className="flex-1" onClick={downloadJson}>
+                  Download JSON Certificate
+                </Button>
+                <Button className="flex-1" onClick={openPrintablePdf}>
+                  Print / Save PDF
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setModalOpen(false)}>
+              Close
+            </Button>
+            {!result && (
+              <Button
+                variant="destructive"
+                disabled={
+                  shredMutation.isPending ||
+                  confirmationName.trim() !== org.name.trim() ||
+                  confirmPhrase.trim() !== expectedPhrase ||
+                  (preview?.totpRequired && totpCode.trim().length !== 6)
+                }
+                onClick={() => shredMutation.mutate()}
+              >
+                {shredMutation.isPending ? "Shredding Vault..." : "Execute Cryptographic Shred"}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function EnterpriseSsoScimPanel({ org }: { org: any }) {
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [domainsText, setDomainsText] = useState("");
+  const [enforced, setEnforced] = useState(false);
+  const [scimRootGroupId, setScimRootGroupId] = useState("");
+  const [groupMappingText, setGroupMappingText] = useState("");
+  const [hydrated, setHydrated] = useState(false);
+
+  const ssoQuery = useQuery({
+    queryKey: ["workos-sso-config", org.id],
+    queryFn: async () => {
+      const res = await getWorkosSsoConfig({ data: { orgId: org.id } });
+      if (!hydrated) {
+        setDomainsText(res.domains.map((d) => d.domain).join(", "));
+        setEnforced(res.enforced);
+        setScimRootGroupId(res.scimRootGroupId ?? "");
+        const pairs = Object.entries(res.scimGroupMapping ?? {}).map(([k, v]) => `${k}=${v}`);
+        setGroupMappingText(pairs.join("\n"));
+        setHydrated(true);
+      }
+      return res;
+    },
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      const parsedMapping: Record<string, string> = {};
+      for (const line of groupMappingText.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.includes("=")) continue;
+        const idx = trimmed.indexOf("=");
+        const idpGroup = trimmed.slice(0, idx).trim();
+        const teamId = trimmed.slice(idx + 1).trim();
+        if (idpGroup && teamId) parsedMapping[idpGroup] = teamId;
+      }
+      return saveWorkosSsoSettings({
+        data: {
+          orgId: org.id,
+          domains: domainsText
+            .split(/[,\n]/)
+            .map((d) => d.trim())
+            .filter(Boolean),
+          enforced,
+          scimRootGroupId: scimRootGroupId.trim() || undefined,
+          scimGroupMapping: parsedMapping,
+        },
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["workos-sso-config", org.id] });
+      toast.success("Enterprise SSO & SCIM settings saved.");
+    },
+    onError: (err: any) => {
+      toast.error(err?.message ?? "Failed to save SSO settings.");
+    },
+  });
+
+  const portalMutation = useMutation({
+    mutationFn: (intent: "sso" | "dsync") =>
+      createWorkosPortalLink({ data: { orgId: org.id, intent } }),
+    onSuccess: (res) => {
+      window.open(res.link, "_blank", "noopener,noreferrer");
+    },
+    onError: (err: any) => {
+      toast.error(err?.message ?? "Failed to generate WorkOS Admin Portal link.");
+    },
+  });
+
+  const isOwnerOrAdmin = org.role === "owner" || org.role === "admin";
+  const cfg = ssoQuery.data;
+
+  return (
+    <div className="bg-surface border border-border rounded-xl p-5 shadow-xs flex flex-col gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-bold text-text uppercase tracking-wider">
+              Enterprise SSO &amp; SCIM
+            </h3>
+            <Badge variant={cfg?.isActive ? "success" : "secondary"} className="text-[10px]">
+              {cfg?.isActive ? "SSO Active" : "SSO Not Active"}
+            </Badge>
+            <Badge variant={cfg?.scimEnabled ? "success" : "secondary"} className="text-[10px]">
+              {cfg?.scimEnabled ? "SCIM Synced" : "SCIM Off"}
+            </Badge>
+          </div>
+          <p className="text-xs text-text-muted mt-1 max-w-2xl">
+            Connect SAML 2.0 / OIDC (Okta, Microsoft Entra ID, Google Workspace, PingOne) and
+            automated SCIM Directory Sync via WorkOS. Deprovisioning a user or removing them from
+            your root access group immediately revokes active sessions, MCP OAuth tokens, and
+            Client Vault permissions.
+          </p>
+        </div>
+        {isOwnerOrAdmin && (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => portalMutation.mutate("sso")}
+              disabled={portalMutation.isPending}
             >
-              support@locker.app
-            </a>{" "}
-            to provision your IdP metadata and ACS URL, then your IdP
-            credentials will appear here for activation.
+              Configure SSO in WorkOS Portal
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => portalMutation.mutate("dsync")}
+              disabled={portalMutation.isPending}
+            >
+              Configure SCIM in WorkOS Portal
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="flex flex-col gap-1.5">
+          <Label className="text-xs font-medium">Verified Email Domains</Label>
+          <Input
+            value={domainsText}
+            onChange={(e) => setDomainsText(e.target.value)}
+            placeholder="acme.com, acme.co.uk"
+            disabled={!isOwnerOrAdmin}
+          />
+          <p className="text-[11px] text-text-muted">
+            Comma-separated corporate domains used to route users to WorkOS SSO at login.
           </p>
         </div>
 
-        <div className="rounded-lg border border-border bg-surface2 p-4 text-xs text-text-muted space-y-2">
-          <p className="font-semibold text-text">Supported providers</p>
-          <ul className="list-disc list-inside space-y-0.5">
-            <li>Okta (SAML 2.0)</li>
-            <li>Microsoft Entra ID / Azure AD (SAML 2.0)</li>
-            <li>Google Workspace (OIDC)</li>
-            <li>PingFederate / PingOne (SAML 2.0)</li>
-            <li>Any OIDC-compliant IdP</li>
-          </ul>
-          <p className="pt-2">
-            Your Service Provider (SP) entity ID and ACS URL will be
-            provisioned when SSO is enabled. IdP certificate and client
-            secrets are encrypted at rest with your org vault key.
-          </p>
+        <div className="flex flex-col gap-1.5">
+          <Label className="text-xs font-medium">SCIM Root Access Group (Optional)</Label>
+          <Input
+            value={scimRootGroupId}
+            onChange={(e) => setScimRootGroupId(e.target.value)}
+            placeholder="group_01... or Locker Users"
+            disabled={!isOwnerOrAdmin}
+          />
+          <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300 leading-snug">
+            <strong>Warning:</strong> When configured, removing a user from this IdP group triggers{" "}
+            <strong>full organization revocation</strong> (sessions, OAuth 2.1 tokens, CI/Service API
+            tokens, and JIT grants). Soft-deactivated records are preserved for Merkle audit integrity.
+          </div>
         </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label className="text-xs font-medium">IdP Group → Locker Team Mappings (one per line: <code>idp_group_id=team_uuid</code>)</Label>
+        <Textarea
+          value={groupMappingText}
+          onChange={(e) => setGroupMappingText(e.target.value)}
+          placeholder={"client-acme-devs=<team-uuid>\nsecurity-reviewers=<team-uuid>"}
+          rows={3}
+          disabled={!isOwnerOrAdmin}
+          className="font-mono text-xs"
+        />
+        {cfg?.orgTeams && cfg.orgTeams.length > 0 && (
+          <p className="text-[11px] text-text-muted">
+            Available Locker Teams:{" "}
+            {cfg.orgTeams.map((t) => `${t.name} (${t.id})`).join(" · ")}
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <label className="flex items-center gap-2 text-xs text-text cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={enforced}
+            onChange={(e) => setEnforced(e.target.checked)}
+            disabled={!isOwnerOrAdmin}
+            className="rounded border-border"
+          />
+          <span>Enforce SSO (block password sign-in for verified domains)</span>
+        </label>
+
+        {isOwnerOrAdmin && (
+          <Button
+            size="sm"
+            onClick={() => saveMutation.mutate()}
+            disabled={saveMutation.isPending}
+          >
+            {saveMutation.isPending ? "Saving..." : "Save SSO & SCIM Settings"}
+          </Button>
+        )}
       </div>
     </div>
   );

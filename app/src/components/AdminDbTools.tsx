@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "~/components/ui/toast";
-import { getDbStats, getVectorizeDebug, clearDatabase, clearVectorizeIndex } from "~/routes/admin";
+import { getDbStats, getVectorizeDebug, clearDatabase, clearVectorizeIndex, getPlatformGovernanceOverview } from "~/routes/admin";
 import { nukeEverything, scanDatabaseDuplicates, bulkDeleteMemories, migrateToV2, type MigrateV2Result, rebuildVectorizeIndex, type DuplicateGroup, repairMergeKeyMismatch, type RepairMergeKeysResult, backfillGraphLinks, type BackfillGraphResult, mergeDuplicateGraphNodes, type MergeGraphNodesResult, pruneStaleGraphIslands, type PruneGraphIslandsResult } from "~/server/memoryFunctions";
 import { SiteAdminSection, AdminCard, StatBox } from "~/components/AdminSections";
 
@@ -31,6 +31,12 @@ export function AdminDbTools() {
     queryKey: ["admin-debug"],
     queryFn: () => getVectorizeDebug(),
     refetchInterval: 10000,
+  });
+
+  const govQuery = useQuery({
+    queryKey: ["admin-platform-governance"],
+    queryFn: () => getPlatformGovernanceOverview(),
+    refetchInterval: 30000,
   });
 
   const refetchAll = () => {
@@ -130,6 +136,16 @@ export function AdminDbTools() {
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "20px" }}>
             <StatBox label="D1 Memories" value={statsQuery.data.memoryCount} />
             <StatBox label="Vectorize Vectors" value={statsQuery.data.vectorCount} />
+          </div>
+        )}
+        {govQuery.data && (
+          <div style={{ marginTop: 14, padding: "12px 14px", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: "var(--radius)", fontSize: 12 }}>
+            <div style={{ fontWeight: 700, marginBottom: 6 }}>Tenant D1 Registry &amp; Warm Pool</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 16, color: "var(--text-muted)" }}>
+              <span>Active Tenant DBs: <strong style={{ color: "var(--text)" }}>{govQuery.data.tenantIsolation.activeTenantDbs}</strong></span>
+              <span>Warm Pool Ready: <strong style={{ color: "var(--accent)" }}>{govQuery.data.tenantIsolation.warmPoolCount}</strong></span>
+              <span>Shard Workers: <strong style={{ color: "var(--text)" }}>{govQuery.data.tenantIsolation.shardWorkers.length}</strong></span>
+            </div>
           </div>
         )}
       </SiteAdminSection>

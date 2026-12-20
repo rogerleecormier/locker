@@ -1,5 +1,8 @@
 /**
- * One-time deployment setup: OAuth client seeding and demo user provisioning.
+ * One-time deployment setup: demo user provisioning.
+ *
+ * Legacy static OAuth client seeding (ensureClaudeOAuthClient) has been retired
+ * in favor of OAuth 2.1 Client ID Metadata Documents (CIMD) via @better-auth/cimd.
  *
  * This module is intentionally decoupled from the request lifecycle. It is
  * invoked from three places — never from createAuth or any request handler:
@@ -11,75 +14,11 @@
  */
 
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
 import type { CloudflareEnv } from "~/types/cloudflare";
 import { persistChunkedVectors } from "~/server/memory/_shared";
 
 type SchemaDb = ReturnType<typeof drizzle<typeof schema>>;
-
-// ── Claude OAuth client ───────────────────────────────────────────────────────
-
-export async function ensureClaudeOAuthClient(
-  db: SchemaDb,
-  env: CloudflareEnv,
-): Promise<{ status: "created" | "updated" | "skipped" }> {
-  if (!env.CLAUDE_CLIENT_ID) {
-    return { status: "skipped" };
-  }
-
-  const claudeClientValues = {
-    clientId: env.CLAUDE_CLIENT_ID,
-    clientSecret: env.CLAUDE_CLIENT_SECRET ?? null,
-    name: "Claude",
-    redirectUris: JSON.stringify(["https://claude.ai/api/mcp/auth_callback"]),
-    scopes: JSON.stringify([
-      "openid",
-      "profile",
-      "email",
-      "offline_access",
-      "openid:mcp:recall",
-      "openid:mcp:commit",
-      "openid:mcp:update",
-      "openid:mcp:delete",
-    ]),
-    public: true,
-    requirePKCE: true,
-    tokenEndpointAuthMethod: "none",
-    grantTypes: JSON.stringify(["authorization_code", "refresh_token"]),
-    responseTypes: JSON.stringify(["code"]),
-    updatedAt: new Date(),
-  };
-
-  const existing = await db.query.oauthClients.findFirst({
-    where: (clients, { eq }) => eq(clients.clientId, env.CLAUDE_CLIENT_ID),
-  });
-
-  if (!existing) {
-    await db.insert(schema.oauthClients).values({
-      id: crypto.randomUUID(),
-      createdAt: new Date(),
-      ...claudeClientValues,
-    });
-    console.log("[setup] Created Claude OAuth client.");
-    return { status: "created" };
-  }
-
-  // Only write if something material has changed — avoids a D1 write on every cron tick.
-  const redirectMatch = existing.redirectUris === claudeClientValues.redirectUris;
-  const scopesMatch = existing.scopes === claudeClientValues.scopes;
-  const secretMatch = existing.clientSecret === claudeClientValues.clientSecret;
-  if (redirectMatch && scopesMatch && secretMatch) {
-    return { status: "skipped" };
-  }
-
-  await db
-    .update(schema.oauthClients)
-    .set(claudeClientValues)
-    .where(eq(schema.oauthClients.clientId, env.CLAUDE_CLIENT_ID));
-  console.log("[setup] Updated Claude OAuth client.");
-  return { status: "updated" };
-}
 
 // ── Demo user ─────────────────────────────────────────────────────────────────
 
@@ -179,23 +118,17 @@ export async function ensureDemoUser(
 // ── Orchestrator ──────────────────────────────────────────────────────────────
 
 export type SetupResult = {
-  claudeOAuthClient: { status: "created" | "updated" | "skipped" };
   demoUser: { status: "created" | "skipped" };
 };
 
 export async function runSetup(env: CloudflareEnv): Promise<SetupResult> {
   const db = drizzle(env.DB, { schema });
 
-  const [claudeOAuthClient, demoUser] = await Promise.allSettled([
-    ensureClaudeOAuthClient(db, env),
+  const [demoUser] = await Promise.allSettled([
     ensureDemoUser(db, env),
   ]);
 
   return {
-    claudeOAuthClient:
-      claudeOAuthClient.status === "fulfilled"
-        ? claudeOAuthClient.value
-        : (() => { console.error("[setup] ensureClaudeOAuthClient failed:", (claudeOAuthClient as PromiseRejectedResult).reason); return { status: "skipped" as const }; })(),
     demoUser:
       demoUser.status === "fulfilled"
         ? demoUser.value

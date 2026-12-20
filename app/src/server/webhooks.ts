@@ -39,11 +39,12 @@ import {
   type NewMemory,
 } from "~/db/schema";
 import { getOrCreateVaultKey, encrypt, decrypt, isEncrypted, verifyToken, extractTokenPrefix } from "~/server/crypto";
-import type { CloudflareEnv } from "~/types/cloudflare";
+import { requireFeature, requireOrgFeature, PlanGateError } from "~/server/planGate";
+import type { CloudflareEnv, WebhookExtractMessage } from "~/types/cloudflare";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const AI_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8" as const;
+const AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast" as const;
 
 // Well-known credential names for webhook secrets (uppercase per convention).
 export const WEBHOOK_SECRET_GITHUB = "__WEBHOOK_GITHUB__";
@@ -80,6 +81,29 @@ export async function handleWebhookRequest(
     return jsonResponse({ error: "Unauthorized: valid Locker API token with commit_memory permission required" }, 401);
   }
   const { userId, scopeType, scopeId, projectKey } = authResult;
+
+  // ── Feature gate (GitHub/Linear Webhooks require Team / Agency Core+) ─────
+  const gateDb = drizzle(env.DB);
+  try {
+    if (scopeType === "organization" && scopeId) {
+      await requireOrgFeature(gateDb, scopeId, "webhooks", env);
+    } else {
+      await requireFeature(gateDb, userId, "webhooks", env);
+    }
+  } catch (err) {
+    if (err instanceof PlanGateError) {
+      return jsonResponse(
+        {
+          error: err.message,
+          code: "PLAN_UPGRADE_REQUIRED",
+          requiredPlan: err.requiredPlan,
+          currentPlan: err.currentPlan,
+        },
+        403
+      );
+    }
+    throw err;
+  }
 
   // ── Step 2: Determine secret vault scope (team inherits from parent org) ──
   const secretVaultId = await resolveSecretVaultId(env, userId, scopeType, scopeId);
@@ -137,32 +161,64 @@ export async function handleWebhookRequest(
     rawContent = parsed.fallbackContent ?? "";
   }
 
-  // ── Step 8: AI summarisation ───────────────────────────────────────────────
-  const summary = await generateSummary(env.AI, parsed, rawContent);
+  // ── Step 8: Enqueue Llama 3.3 70B rule extraction when Queue is bound ─────
+  const job: WebhookExtractMessage = {
+    type: "webhook_extract",
+    source,
+    eventType: parsed.eventType,
+    externalId: parsed.externalId,
+    title: parsed.title,
+    rawContent,
+    userId,
+    projectKey,
+  };
 
-  // ── Step 9: Encrypt with vault DEK for the resolved project key ───────────
-  const vaultId = resolveVaultId(userId, projectKey);
+  if (env.ARCHIVE_QUEUE && typeof env.ARCHIVE_QUEUE.send === "function") {
+    await env.ARCHIVE_QUEUE.send(job);
+    console.log(`[webhook/${source}] Enqueued Llama 3.3 70B rule extraction for event ${parsed.externalId}`);
+    return jsonResponse({ ok: true, queued: true });
+  }
+
+  const memoryId = await processWebhookExtractionJob(env, job);
+  return jsonResponse({ ok: true, memoryId });
+}
+
+/**
+ * Async Queue consumer for PR/Linear webhook rule & summary extraction using Llama 3.3 70B.
+ */
+export async function processWebhookExtractionJob(
+  env: CloudflareEnv,
+  job: WebhookExtractMessage
+): Promise<string> {
+  const db = drizzle(env.DB);
+  const parsedStub: ParsedEvent = {
+    eventType: job.eventType,
+    externalId: job.externalId,
+    title: job.title,
+  };
+
+  const summary = await generateSummary(env.AI, parsedStub, job.rawContent);
+
+  const vaultId = resolveVaultId(job.userId, job.projectKey);
   const vaultKey = await getOrCreateVaultKey(env.DB, env.ENCRYPTION_KEY, vaultId);
   const encryptedSummary = await encrypt(summary, vaultKey);
 
-  const factPlain = `[${source === "github" ? "PR Merged" : "Ticket Done"}] ${parsed.title}\n\n${summary}`;
+  const factPlain = `[${job.source === "github" ? "PR Merged" : "Ticket Done"}] ${job.title}\n\n${summary}`;
   const encryptedFact = await encrypt(factPlain, vaultKey);
 
-  // ── Step 10: Commit memory + audit row ────────────────────────────────────
   const memoryId = crypto.randomUUID();
   const now = Date.now();
-
-  const { scopeType: memScopeType, scopeId: memScopeId } = parseScopeFromProjectKey(projectKey);
+  const { scopeType: memScopeType, scopeId: memScopeId } = parseScopeFromProjectKey(job.projectKey);
 
   const newMemory: NewMemory = {
     id: memoryId,
-    userId,
+    userId: job.userId,
     fact: encryptedFact,
     category: "projects",
-    tags: `#webhook #${source}`,
+    tags: `#webhook #${job.source}`,
     timestamp: now,
     isActive: true,
-    projectKey: projectKey ?? null,
+    projectKey: job.projectKey ?? null,
     scopeType: memScopeType,
     scopeId: memScopeId,
     isLocked: false,
@@ -173,20 +229,20 @@ export async function handleWebhookRequest(
 
   const eventRow: NewWebhookEvent = {
     id: crypto.randomUUID(),
-    source,
-    eventType: parsed.eventType,
-    externalId: parsed.externalId,
-    projectKey: projectKey ?? null,
-    userId,
+    source: job.source,
+    eventType: job.eventType,
+    externalId: job.externalId,
+    projectKey: job.projectKey ?? null,
+    userId: job.userId,
     memoryId,
     encryptedSummary,
-    rawTitle: parsed.title,
+    rawTitle: job.title,
     processedAt: now,
   };
   await db.insert(webhookEvents).values(eventRow);
 
-  console.log(`[webhook/${source}] Committed memory ${memoryId} for event ${parsed.externalId} (vault=${vaultId})`);
-  return jsonResponse({ ok: true, memoryId });
+  console.log(`[webhook/${job.source}] Committed memory ${memoryId} for event ${job.externalId} (vault=${vaultId})`);
+  return memoryId;
 }
 
 // ── Secret resolution helpers ─────────────────────────────────────────────────

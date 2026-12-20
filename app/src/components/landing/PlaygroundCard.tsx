@@ -23,7 +23,7 @@ const demoPlayground = createServerFn({ method: "POST" })
 const SAMPLE_MEMORIES = [
   "Always prefer TypeScript strict mode — use `satisfies` to validate return shapes without widening.",
   "Cloudflare D1 uses WAL mode by default; batch writes into transactions to avoid write-rate limits.",
-  "MCP recall_context fuses semantic, keyword, and recency scores via RRF before reranking with Llama-3.3-70B.",
+  "MCP recall_context fuses semantic, keyword, and recency scores via RRF with deterministic deduplication in fast mode (zero-LLM default).",
   "Agent tokens use ABAC policies — restrict which memory categories an autonomous agent can read or write.",
   "envelope encryption: memory text → AES-256-GCM under DEK; DEK wrapped by KEK stored in env var.",
 ];

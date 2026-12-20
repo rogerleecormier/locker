@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useToast } from "~/components/ui/toast";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useCallback, useEffect, useRef } from "react";
@@ -994,17 +994,30 @@ function ImportPage() {
   return (
     <div className="flex-grow min-h-screen bg-background">
       <PageHeader
-        title="Import"
+        title="Advanced → Import Legacy Transcripts"
         icon={
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 5v14M5 12l7 7 7-7" />
           </svg>
         }
-        description="Pull your memories out of ChatGPT, Claude, Gemini, Grok, Perplexity, or Copilot — then paste the output to import them into Locker."
+        description="Optional utility for migrating personal chat exports from ChatGPT, Claude, Gemini, Grok, Perplexity, or Copilot."
       />
 
       <PageContainer>
         <div className="flex flex-col gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-surface2 border border-border text-xs">
+            <div className="text-text-muted leading-relaxed">
+              <strong className="text-text">Setting up a team or client repository?</strong> Use the{" "}
+              <span className="text-accent font-semibold">3-Minute Repo Health Audit</span> to ingest{" "}
+              <code className="bg-surface px-1 rounded">AGENTS.md</code> / <code className="bg-surface px-1 rounded">.cursorrules</code>, scan for secrets, and enable PR Gatekeeper.
+            </div>
+            <Link
+              to="/onboarding"
+              className="shrink-0 inline-flex items-center justify-center px-3 py-1.5 rounded-lg bg-accent text-white font-semibold no-underline hover:opacity-90"
+            >
+              Run Repo Health Audit →
+            </Link>
+          </div>
           <PromptPanel />
           <IngestPanel />
         </div>

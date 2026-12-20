@@ -41,18 +41,28 @@ const FORMATS = [
 ];
 
 const INSTALL_CMD = "npm install -g locker-sync";
+const INIT_CMD = "npx locker-sync init --project <org-or-team-key>";
+const AUDIT_CMD = "npx locker-sync audit --strict";
 const SYNC_ALL_CMD = "npx locker-sync sync --token <your-api-token> --format all";
 const SYNC_CLAUDE_CMD = "npx locker-sync sync --token <your-api-token> --format claude";
 
 export default function ExportRules({ handleCopy }: SectionProps) {
   return (
     <div>
-      <SectionTitle>Export Rules & locker-sync CLI</SectionTitle>
+      <SectionTitle>Anti-Bloat Bootstrap &amp; locker-sync CLI</SectionTitle>
       <Lead>
-        Translate your Locker memories and stack blueprint into AI agent instruction files for
-        Cursor, Claude, GitHub Copilot, Gemini, and more. Sync files automatically into local
-        project directories via MCP or the locker-sync CLI.
+        Bootstrap a lean (&lt;1 KB) <code>AGENTS.md</code> pointer, <code>.mcp.json</code>,{" "}
+        <code>.agents/mcp_config.json</code>, and PR Gatekeeper workflow with{" "}
+        <code>npx locker-sync init</code>, and scan repos for context bloat, secrets, and
+        conflicting rules with <code>npx locker-sync audit</code>. Legacy <code>sync --format</code>{" "}
+        flags remain supported for backward compatibility.
       </Lead>
+
+      <SubHeading>Primary Commands (init &amp; audit)</SubHeading>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 24 }}>
+        <CodeBlock label="Bootstrap lean AGENTS.md + MCP configs + PR Gatekeeper">{INIT_CMD}</CodeBlock>
+        <CodeBlock label="Audit repo for >1 KB bloat, secrets, and conflicts">{AUDIT_CMD}</CodeBlock>
+      </div>
 
       <SubHeading>Supported output formats</SubHeading>
       <Table

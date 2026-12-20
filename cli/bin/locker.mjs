@@ -2,6 +2,8 @@
 
 import { Command } from 'commander';
 import { resolveToken, readConfig, saveToken, deleteToken, promptForToken } from '../lib/auth.mjs';
+import { initWorkspace, DEFAULT_HOST } from '../lib/init.mjs';
+import { auditWorkspace, DEFAULT_MAX_BYTES, DEFAULT_MAX_TOKENS } from '../lib/audit.mjs';
 import { syncWorkspace } from '../lib/sync.mjs';
 import { statusCommand } from '../lib/status.mjs';
 
@@ -18,7 +20,6 @@ const c = {
 };
 
 const VALID_FORMATS = ['cursor', 'claude', 'copilot', 'gemini', 'agents', 'antigravity'];
-const DEFAULT_HOST  = 'https://locker.rcormier.dev';
 
 function fatal(msg) {
   process.stderr.write(`${c.red}✗ Error:${c.reset} ${msg}\n`);
@@ -29,8 +30,47 @@ const program = new Command();
 
 program
   .name('locker')
-  .description('Sync authoritative stack rules from your Locker vault to disk')
-  .version('0.1.0');
+  .description('Anti-bloat workspace bootstrapper and MCP context manager for your Locker vault')
+  .version('0.2.0');
+
+// ── init command (primary) ────────────────────────────────────────────────────
+
+program
+  .command('init')
+  .description('Bootstrap a lean AGENTS.md pointer, MCP client configs, and PR gatekeeper workflow')
+  .option('-p, --project <key>', 'Project workspace key (default: personal scope)', '')
+  .option('--host <url>',        'Locker API base URL', DEFAULT_HOST)
+  .option('--dry-run',           'Print planned files without writing to disk')
+  .action(async (opts) => {
+    const host       = opts.host.replace(/\/$/, '');
+    const projectKey = opts.project ?? '';
+    const dryRun     = opts.dryRun ?? false;
+
+    await initWorkspace({ host, projectKey, dryRun, colors: c, onFatal: fatal });
+  });
+
+// ── audit command ─────────────────────────────────────────────────────────────
+
+program
+  .command('audit')
+  .description('Scan AGENTS.md, CLAUDE.md, and .cursorrules for token bloat, secrets, and conflicts')
+  .option('--max-bytes <n>',  'Maximum bytes before flagging bloat', String(DEFAULT_MAX_BYTES))
+  .option('--max-tokens <n>', 'Maximum estimated tokens before flagging bloat', String(DEFAULT_MAX_TOKENS))
+  .option('--strict',         'Exit with code 1 if bloat, secrets, or conflicts are found')
+  .action((opts) => {
+    const maxBytes  = Number.parseInt(opts.maxBytes, 10) || DEFAULT_MAX_BYTES;
+    const maxTokens = Number.parseInt(opts.maxTokens, 10) || DEFAULT_MAX_TOKENS;
+
+    const result = auditWorkspace({ maxBytes, maxTokens, colors: c });
+    if (
+      opts.strict &&
+      (result.bloatedFiles.length > 0 ||
+        result.secretsFound.length > 0 ||
+        result.conflictsFound.length > 0)
+    ) {
+      process.exit(1);
+    }
+  });
 
 // ── auth command ──────────────────────────────────────────────────────────────
 
@@ -114,11 +154,11 @@ program
     await statusCommand({ host, token, colors: c, onFatal: fatal });
   });
 
-// ── sync command ──────────────────────────────────────────────────────────────
+// ── sync command (legacy backward compatibility) ──────────────────────────────
 
 program
   .command('sync')
-  .description('Pull #configs and #rules from Locker and write agent config files to disk')
+  .description('[legacy] Pull #configs and #rules from Locker and write static agent config files')
   .option('-f, --format <format>',   `Output format: ${VALID_FORMATS.join(' | ')}`, 'cursor')
   .option('-p, --project <key>',     'Project workspace key (default: personal scope)', '')
   .option('--host <url>',            'Locker API base URL', DEFAULT_HOST)
@@ -147,7 +187,7 @@ program
 // ── default help ──────────────────────────────────────────────────────────────
 
 program.addHelpText('after', `
-${c.bold}FORMATS${c.reset}
+${c.bold}LEGACY SYNC FORMATS${c.reset}
   cursor       → .cursorrules
   claude       → CLAUDE.md
   copilot      → .github/copilot-instructions.md
@@ -156,20 +196,20 @@ ${c.bold}FORMATS${c.reset}
   antigravity  → .agents/rules/rules.md
 
 ${c.bold}EXAMPLES${c.reset}
+  ${c.dim}# Bootstrap lean AGENTS.md, .mcp.json, .agents/mcp_config.json, and PR gatekeeper${c.reset}
+  locker init --project locker
+
+  ${c.dim}# Preview bootstrap files without writing to disk${c.reset}
+  locker init --dry-run
+
+  ${c.dim}# Audit repo for token bloat, secrets, and conflicting instructions${c.reset}
+  locker audit
+
   ${c.dim}# Check status and saved memories${c.reset}
   locker status
 
-  ${c.dim}# Sync .cursorrules for the "locker" project${c.reset}
+  ${c.dim}# Legacy static file sync (backward compatible)${c.reset}
   locker sync --format cursor --project locker
-
-  ${c.dim}# Save your API token interactively${c.reset}
-  locker auth login
-
-  ${c.dim}# Preview what would be written without touching disk${c.reset}
-  locker sync --format claude --dry-run
-
-  ${c.dim}# Point at a local dev server${c.reset}
-  locker sync --host http://localhost:5173 --format cursor
 `);
 
 // ── helpers ───────────────────────────────────────────────────────────────────

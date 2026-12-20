@@ -43,7 +43,8 @@ export const DOC_GROUPS: DocGroup[] = [
   {
     title: "Compliance & Audit",
     sections: [
-      { id: "verifiable-proofs", label: "Cryptographic Proofs", icon: "✓" },
+      { id: "verifiable-proofs", label: "Cryptographic Proofs & Wipe", icon: "✓" },
+      { id: "enterprise-sso-scim", label: "Enterprise SSO & SCIM", icon: "🏢" },
     ],
   },
   {

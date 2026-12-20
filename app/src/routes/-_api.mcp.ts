@@ -1,8 +1,13 @@
 import { drizzle } from "drizzle-orm/d1";
 import { eq, sql, and, desc, inArray } from "drizzle-orm";
-import { memories, memoryChunks, apiTokens, oauthAccessTokensV2, MCP_PERM_RECALL, MCP_PERM_COMMIT, MCP_PERM_UPDATE, MCP_PERM_DELETE, auditLogs, tokenUsages, orgQuotas, memoryVersions, organizations, organizationMembers, teamMembers, teams, jwks, memoryTemplates, users, totpSecrets, credentials, notifications, ABAC_DEFAULT_ALLOW, JIT_PROTECTED_TAG, jitAccessRequests, memoryRecommendations } from "~/db/schema";
+import { memories, memoryChunks, apiTokens, oauthAccessTokensV2, sessions, MCP_PERM_RECALL, MCP_PERM_COMMIT, MCP_PERM_UPDATE, MCP_PERM_DELETE, auditLogs, tokenUsages, orgQuotas, memoryVersions, organizations, organizationMembers, teamMembers, teams, jwks, memoryTemplates, users, totpSecrets, credentials, notifications, ABAC_DEFAULT_ALLOW, JIT_PROTECTED_TAG, jitAccessRequests, memoryRecommendations } from "~/db/schema";
 import type { AgentPolicy, MemoryCategory } from "~/db/schema";
 import { importJWK, jwtVerify } from "jose";
+import {
+  enforceDpopBinding,
+  createInMemoryDpopReplayStore,
+  type DpopReplayStore,
+} from "better-auth/oauth2";
 import { z } from "zod";
 import type { CloudflareEnv } from "~/types/cloudflare";
 import { verifyToken, hashToken, extractTokenPrefix, getOrCreateVaultKey, decrypt, encrypt, isEncrypted, decryptEphemeral, EphemeralPlaintext, computeBlindIndex, computeKeywordTokenHash, buildKeywordBlindIndex } from "~/server/crypto";
@@ -15,6 +20,17 @@ import { maskSensitiveData, containsSensitiveData } from "~/server/dlp";
 import { extractGraphEntities, persistGraphData, expandByEntityIds } from "~/server/graphRag";
 import { readWebhookSecret, SLACK_JIT_WEBHOOK } from "~/server/webhooks";
 import { persistChunkedVectors, deleteChunkVectors } from "~/server/memory/_shared";
+import {
+  RRF_K,
+  rrfScore,
+  recencyScore,
+  decayFactor,
+  isDeepModeAllowed,
+  deduplicateMemoriesDeterministically,
+  formatFastContext,
+  estimateDeepModeTokens,
+  type RecallMode,
+} from "~/server/memory/recallFastPath";
 
 // ─── Shared field validators ───────────────────────────────────────────────────
 const zFact = z.string().min(1).max(10000).transform((s) => s.trim());
@@ -72,6 +88,7 @@ const RecallContextArgsSchema = z.object({
   isActive: z.boolean().default(true),
   optimize: z.boolean().default(false),
   crossWorkspaceSearch: z.boolean().default(false),
+  mode: z.enum(["fast", "deep"]).default("fast"),
 }).strict();
 
 const SearchMemoriesArgsSchema = z.object({
@@ -328,7 +345,7 @@ export const ALL_TOOLS = [
   {
     name: "recall_context",
     description:
-      "Hybrid semantic and keyword search over stored long-term memory. Combines conceptual vector search (Cloudflare Vectorize) and exact token/substring matches (SQLite) using Reciprocal Rank Fusion (RRF) to prevent zero-result keyword matches.",
+      "Fast hybrid semantic and keyword search over stored long-term memory. Combines conceptual vector search (bge-m3 + Cloudflare Vectorize), D1 FTS5 keyword search, recency decay fused via Reciprocal Rank Fusion (RRF), GraphRAG entity expansion, and deterministic deduplication. Optional mode='deep' (Scale/Enterprise) adds cross-encoder reranking and LLM synthesis.",
     inputSchema: {
       type: "object",
       properties: {
@@ -339,7 +356,8 @@ export const ALL_TOOLS = [
         keyword: { type: "string", description: "Optional exact substring filter (case-insensitive)." },
         projectKey: { type: "string", description: "Optional project workspace key (e.g. repository hash or folder slug)." },
         isActive: { type: "boolean", description: "Filter by active status. Defaults to true." },
-        optimize: { type: "boolean", description: "When true, pipe retrieved memories through an LLM to synthesize a single dense, deduplicated system-prompt string optimised for the query. Reduces token usage for the caller. Defaults to false." },
+        optimize: { type: "boolean", description: "When true, return only the formatted context string. In mode='fast' (default) this is deterministically deduplicated without LLM inference; in mode='deep' it uses LLM synthesis. Defaults to false." },
+        mode: { type: "string", enum: ["fast", "deep"], description: "Retrieval mode: 'fast' (default, hybrid retrieval + deterministic deduplication, zero 70B/8B LLM calls) or 'deep' (Scale/Enterprise only: cross-encoder reranking + LLM synthesis)." },
       },
       required: ["query"],
     },
@@ -874,9 +892,38 @@ type TokenClaims = {
   jitAllowedMemoryIds: Set<string> | null;
 };
 
-async function validateBearerToken(
+export function mapScopesToPermissions(scopes: Iterable<string>): number {
+  let permissions = 0;
+  for (const scope of scopes) {
+    if (scope === "openid:mcp:recall") permissions |= MCP_PERM_RECALL;
+    if (scope === "openid:mcp:commit") permissions |= MCP_PERM_COMMIT;
+    if (scope === "openid:mcp:update") permissions |= MCP_PERM_UPDATE;
+    if (scope === "openid:mcp:delete") permissions |= MCP_PERM_DELETE;
+  }
+  return permissions;
+}
+
+function parseStoredStringList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+  return trimmed.split(/[\s,]+/).filter(Boolean);
+}
+
+const defaultDpopReplayStore = createInMemoryDpopReplayStore();
+
+export async function validateBearerToken(
   request: Request,
-  env: CloudflareEnv
+  env: CloudflareEnv,
+  replayStore: DpopReplayStore = defaultDpopReplayStore,
 ): Promise<TokenClaims | null> {
   const authHeader = request.headers.get("Authorization");
   if (!authHeader) {
@@ -931,9 +978,13 @@ async function validateBearerToken(
   }
 
   let rawToken = "";
+  let isDpopScheme = false;
   const authHeaderLower = authHeader.toLowerCase();
   if (authHeaderLower.startsWith("bearer ")) {
     rawToken = authHeader.slice(7).trim();
+  } else if (authHeaderLower.startsWith("dpop ")) {
+    rawToken = authHeader.slice(5).trim();
+    isDpopScheme = true;
   } else if (authHeader.trim().startsWith("lkr_")) {
     rawToken = authHeader.trim();
   } else {
@@ -1197,15 +1248,24 @@ async function validateBearerToken(
         return null;
       }
 
-      // Parse scopes claim and map to permission bitmask
-      let permissions = 0;
-      const scopes = (payload.scope as string)?.split(" ") ?? [];
-      for (const scope of scopes) {
-        if (scope === "openid:mcp:recall") permissions |= MCP_PERM_RECALL;
-        if (scope === "openid:mcp:commit") permissions |= MCP_PERM_COMMIT;
-        if (scope === "openid:mcp:update") permissions |= MCP_PERM_UPDATE;
-        if (scope === "openid:mcp:delete") permissions |= MCP_PERM_DELETE;
+      // Enforce RFC 9449 §7.1 DPoP sender-constraint binding (signature, htm, htu, ath, jkt, replay)
+      try {
+        await enforceDpopBinding({
+          payload,
+          authorization: { scheme: isDpopScheme ? "DPoP" : "Bearer", token: rawToken },
+          proofJwt: request.headers.get("DPoP"),
+          method: request.method,
+          url: request.url,
+          replayStore,
+        });
+      } catch (dpopErr) {
+        console.log("[jwt] DPoP binding verification failed:", String(dpopErr));
+        return null;
       }
+
+      // Parse scopes claim and map to permission bitmask
+      const scopes = (payload.scope as string)?.split(" ").filter(Boolean) ?? [];
+      const permissions = mapScopesToPermissions(scopes);
 
       // Always do a live membership lookup — JWT claims go stale when memberships change
       const [orgRows, teamRows] = await Promise.all([
@@ -1253,7 +1313,56 @@ async function validateBearerToken(
   const oauthToken = rows[0];
 
   if (!oauthToken.userId) return null;
+  if (oauthToken.revoked) return null;
   if (oauthToken.expiresAt && oauthToken.expiresAt.getTime() < Date.now()) return null;
+
+  // If the OAuth token is bound to a Better Auth session, ensure that session is still active
+  if (oauthToken.sessionId) {
+    const activeSession = await db
+      .select({ id: sessions.id, revokedAt: sessions.revokedAt, expiresAt: sessions.expiresAt })
+      .from(sessions)
+      .where(eq(sessions.id, oauthToken.sessionId))
+      .limit(1)
+      .get();
+    if (!activeSession || activeSession.revokedAt || activeSession.expiresAt.getTime() < Date.now()) {
+      return null;
+    }
+  }
+
+  // Enforce RFC 8707 audience binding on opaque OAuth tokens:
+  // the token's granted resources must explicitly include this MCP resource URI.
+  const expectedAudience = `${env.BETTER_AUTH_URL}/api/mcp`;
+  const tokenResources = parseStoredStringList(oauthToken.resources);
+  if (!tokenResources.includes(expectedAudience)) {
+    console.log("[oauth] opaque token rejected: missing expected MCP resource audience");
+    return null;
+  }
+
+  // Enforce RFC 9449 §7.1 DPoP sender-constraint binding on opaque tokens
+  let parsedConfirmation: unknown = undefined;
+  if (oauthToken.confirmation) {
+    try {
+      parsedConfirmation = JSON.parse(oauthToken.confirmation);
+    } catch {
+      console.log("[oauth] malformed confirmation JSON on opaque token");
+      return null;
+    }
+  }
+  try {
+    await enforceDpopBinding({
+      payload: parsedConfirmation ? { cnf: parsedConfirmation } : {},
+      authorization: { scheme: isDpopScheme ? "DPoP" : "Bearer", token: rawToken },
+      proofJwt: request.headers.get("DPoP"),
+      method: request.method,
+      url: request.url,
+      replayStore,
+    });
+  } catch (dpopErr) {
+    console.log("[oauth] DPoP binding verification failed:", String(dpopErr));
+    return null;
+  }
+
+  const permissions = mapScopesToPermissions(parseStoredStringList(oauthToken.scopes));
 
   // Check for org and team memberships
   const [orgMemberships, teamMemberships] = await Promise.all([
@@ -1284,7 +1393,7 @@ async function validateBearerToken(
   return {
     userId: oauthToken.userId,
     tokenId: oauthToken.id,
-    permissions: MCP_PERM_RECALL | MCP_PERM_COMMIT | MCP_PERM_UPDATE | MCP_PERM_DELETE,
+    permissions,
     scopeType: "personal",
     scopeId: null,
     accessibleScopes,
@@ -1441,11 +1550,9 @@ export async function handleMcpRequest(
   const baseUrl = new URL(request.url).origin;
 
   if (method === "initialize") {
-    const sessionId = crypto.randomUUID();
     return new Response(JSON.stringify({ jsonrpc: "2.0", id, result: MCP_MANIFEST.result }), {
       headers: {
         "Content-Type": "application/json",
-        "Mcp-Session-Id": sessionId,
         ...headers,
       },
     });
@@ -1540,9 +1647,11 @@ export async function handleMcpRequest(
       return mcpError(id, -32001, "Token does not have recall_context permission");
     }
 
+    const recallStartMs = Date.now();
     const query = args.query as string;
     const topK = args.topK as number;
     const optimize = args.optimize as boolean;
+    const mode = (args.mode as RecallMode | undefined) ?? "fast";
     const category = args.category as string | undefined;
     const tag = args.tag as string | undefined;
     const keyword = args.keyword as string | undefined;
@@ -1555,10 +1664,12 @@ export async function handleMcpRequest(
     }
 
     let orgId: string | null = null;
+    let effectivePlanId: string | null = null;
 
     if (crossWorkspaceSearch) {
       const { planId, orgId: userOrgId } = await getUserEffectivePlan(db, claims.userId);
       orgId = userOrgId;
+      effectivePlanId = planId;
       if (!PLANS[planId].features.crossWorkspaceSearch) {
         return mcpError(id, -32005, `Forbidden: cross-workspace search requires the Business plan or higher. Current plan: ${planId}`);
       }
@@ -1577,6 +1688,21 @@ export async function handleMcpRequest(
       orgId = vOrgId;
     }
 
+    if (mode === "deep") {
+      if (!effectivePlanId) {
+        const { planId, orgId: deepOrgId } = await getUserEffectivePlan(db, claims.userId);
+        effectivePlanId = planId;
+        if (!orgId) orgId = deepOrgId;
+      }
+      if (!isDeepModeAllowed(effectivePlanId)) {
+        return mcpError(
+          id,
+          -32005,
+          `Forbidden: recall_context mode='deep' requires a Scale or Enterprise plan. Current plan: ${effectivePlanId}`,
+        );
+      }
+    }
+
     const quotaCheck = await checkQuota(db, claims.userId, claims.tokenId, "recall", orgId);
     if (!quotaCheck.allowed) {
       return mcpError(id, -32004, `Quota Exceeded: ${quotaCheck.reason}`);
@@ -1584,7 +1710,7 @@ export async function handleMcpRequest(
 
     const queryTrimmed = query.trim();
     const embedding = await generateEmbedding(env.AI, queryTrimmed);
-    const tokensConsumed = estimateEmbeddingTokens(queryTrimmed);
+    let tokensConsumed = estimateEmbeddingTokens(queryTrimmed);
     const vectorTopK = (category || tag || keyword)
       ? Math.min(20, topK * 3)
       : Math.min(20, topK);
@@ -1809,7 +1935,9 @@ export async function handleMcpRequest(
       : vectorIds;
 
     if (!dbRows.length) {
-      await logAudit(db, { orgId, userId: claims.userId, tokenId: claims.tokenId, action: "recall_context", ipAddress, userAgent, metadata: { query, projectKey, matchCount: 0 } });
+      const latencyMs = Date.now() - recallStartMs;
+      console.log(`[recall_context] mode=${mode} latencyMs=${latencyMs} estimatedTokens=${tokensConsumed} matches=0`);
+      await logAudit(db, { orgId, userId: claims.userId, tokenId: claims.tokenId, action: "recall_context", ipAddress, userAgent, metadata: { query, projectKey, matchCount: 0, mode, latencyMs, estimatedTokens: tokensConsumed } });
       await logTokenUsage(db, claims.tokenId, "recall", tokensConsumed);
       return mcpResult(id, { content: [{ type: "text", text: JSON.stringify([]) }] });
     }
@@ -1893,17 +2021,20 @@ export async function handleMcpRequest(
         .sort((a, b) => b.score - a.score || b.item.row.timestamp - a.item.row.timestamp)
         .map((item) => item.item);
 
-      // 3. Reciprocal Rank Fusion (RRF)
+      // 3. Reciprocal Rank Fusion (RRF) with recency decay
+      const recencyRanked = [...filteredDecrypted].sort(
+        (a, b) => recencyScore(b.row.timestamp) - recencyScore(a.row.timestamp),
+      );
+
       const rrfMap = new Map<string, { item: typeof decrypted[0]; rrfScore: number }>();
-      const k = 60;
 
       vectorRanked.forEach((m, idx) => {
-        const score = 1 / (k + idx + 1);
+        const score = rrfScore([idx]);
         rrfMap.set(m.row.id, { item: m, rrfScore: score });
       });
 
       ftsRanked.forEach((m, idx) => {
-        const score = 1 / (k + idx + 1);
+        const score = rrfScore([idx]);
         const existing = rrfMap.get(m.row.id);
         if (existing) {
           existing.rrfScore += score;
@@ -1912,87 +2043,111 @@ export async function handleMcpRequest(
         }
       });
 
+      recencyRanked.forEach((m, idx) => {
+        const score = rrfScore([idx]);
+        const existing = rrfMap.get(m.row.id);
+        if (existing) {
+          existing.rrfScore += score;
+        }
+      });
+
       // Graph-expanded results enter the RRF map at a fixed score below any ranked result
       // so they surface only when topK is not already filled by semantic/FTS matches.
-      const graphBaseScore = 1 / (k + vectorRanked.length + ftsRanked.length + 1);
+      const graphBaseScore = 1 / (RRF_K + vectorRanked.length + ftsRanked.length + 1);
       graphRanked.forEach((m) => {
         if (!rrfMap.has(m.row.id)) {
           rrfMap.set(m.row.id, { item: m, rrfScore: graphBaseScore });
         }
       });
 
-      // Sort RRF merged list:
-      const ranked = Array.from(rrfMap.values())
+      // Sort RRF merged list with recency/access decay, authoritative memories first:
+      const rankedWithDecay = Array.from(rrfMap.values())
+        .map((entry) => ({
+          ...entry,
+          finalScore: entry.rrfScore * decayFactor(entry.item.row.lastAccessedAt, entry.item.row.accessCount),
+        }))
         .sort((a, b) => {
           const authA = a.item.row.authorityType === "authoritative" ? 1 : 0;
           const authB = b.item.row.authorityType === "authoritative" ? 1 : 0;
           if (authA !== authB) {
             return authB - authA; // authoritative first
           }
-          return b.rrfScore - a.rrfScore;
+          return b.finalScore - a.finalScore;
         })
         .map((x) => x.item);
 
-      // Cross-Encoder reranking: take top candidates and re-score via Cloudflare Workers AI
-      const CROSS_ENCODER_TOP = 20;
-      const CROSS_ENCODER_OUTPUT = 10;
-      const crossEncoderPool = ranked.slice(0, CROSS_ENCODER_TOP);
-      const ceEphemerals: Array<{ id: string; ephemeralFact: EphemeralPlaintext }> = [];
-      let ceDecryptedPool: Array<{ row: typeof ranked[0]["row"]; fact: string }> = [];
+      // Deterministic deduplication (removes duplicate IDs and duplicate normalized facts)
+      const ranked = deduplicateMemoriesDeterministically(
+        rankedWithDecay.map((m) => ({
+          id: m.row.id,
+          fact: m.ephemeralFact.get(),
+          authorityType: m.row.authorityType,
+          item: m,
+        })),
+      ).map((d) => d.item);
+
       let finalResults: typeof ranked;
 
-      try {
-        try {
-          ceDecryptedPool = await Promise.all(
-            crossEncoderPool.map(async ({ row }) => {
-              if (isEncrypted(row.fact)) {
-                const eph = await decryptEphemeral(row.fact, await getOrCreateVaultKey(env.DB, env.ENCRYPTION_KEY, (row.projectKey && (row.projectKey.startsWith("team:") || row.projectKey.startsWith("org:"))) ? row.projectKey : claims.userId));
-                ceEphemerals.push({ id: row.id, ephemeralFact: eph });
-                return { row, fact: eph.get() };
-              }
-              return { row, fact: row.fact };
-            })
-          );
-        } catch (decryptErr) {
-          console.error("[recallContext] cross-encoder decrypt failed, falling back to RRF order:", decryptErr);
-        }
+      if (mode === "deep") {
+        // Deep mode (Scale/Enterprise only): Cross-Encoder reranking via Workers AI
+        const CROSS_ENCODER_TOP = 20;
+        const CROSS_ENCODER_OUTPUT = 10;
+        const crossEncoderPool = ranked.slice(0, CROSS_ENCODER_TOP);
+        const ceEphemerals: Array<{ id: string; ephemeralFact: EphemeralPlaintext }> = [];
+        let ceDecryptedPool: Array<{ row: typeof ranked[0]["row"]; fact: string }> = [];
 
-        // Determine final order via cross-encoder or fallback to RRF order
-        if (ceDecryptedPool.length > 1) {
+        try {
           try {
-            const contexts = ceDecryptedPool.map((c) => c.fact.slice(0, 512));
-            const ceResult = await env.AI.run("@cf/baai/bge-reranker-base", { query, contexts });
-            const scores = (ceResult as { data?: Array<{ score: number }> }).data ?? [];
-            if (scores.length === ceDecryptedPool.length) {
-              const ranked_ce = ceDecryptedPool
-                .map((c, i) => ({ id: c.row.id, score: scores[i]?.score ?? -Infinity }))
-                .sort((a, b) => b.score - a.score)
-                .slice(0, CROSS_ENCODER_OUTPUT);
-              const ceOrdered = ranked_ce
-                .map(({ id }) => crossEncoderPool.find((p) => p.row.id === id) ?? null)
-                .filter((c): c is typeof ranked[0] => c !== null && c !== undefined);
-              const ceIds = new Set(ranked_ce.map((x) => x.id));
-              const remaining = crossEncoderPool.filter((c) => !ceIds.has(c.row.id));
-              finalResults = [...ceOrdered, ...remaining].slice(0, topK);
-            } else {
+            ceDecryptedPool = await Promise.all(
+              crossEncoderPool.map(async ({ row }) => {
+                if (isEncrypted(row.fact)) {
+                  const eph = await decryptEphemeral(row.fact, await getOrCreateVaultKey(env.DB, env.ENCRYPTION_KEY, (row.projectKey && (row.projectKey.startsWith("team:") || row.projectKey.startsWith("org:"))) ? row.projectKey : claims.userId));
+                  ceEphemerals.push({ id: row.id, ephemeralFact: eph });
+                  return { row, fact: eph.get() };
+                }
+                return { row, fact: row.fact };
+              })
+            );
+          } catch (decryptErr) {
+            console.error("[recallContext] cross-encoder decrypt failed, falling back to RRF order:", decryptErr);
+          }
+
+          if (ceDecryptedPool.length > 1) {
+            try {
+              const contexts = ceDecryptedPool.map((c) => ({ text: c.fact.slice(0, 512) }));
+              const ceResult = await env.AI.run("@cf/baai/bge-reranker-base", { query, contexts } as any);
+              tokensConsumed += estimateDeepModeTokens(query, contexts.map((c) => c.text ?? ""), "");
+              const scores = (ceResult as { data?: Array<{ score: number }> }).data ?? [];
+              if (scores.length === ceDecryptedPool.length) {
+                const ranked_ce = ceDecryptedPool
+                  .map((c, i) => ({ id: c.row.id, score: scores[i]?.score ?? -Infinity }))
+                  .sort((a, b) => b.score - a.score)
+                  .slice(0, CROSS_ENCODER_OUTPUT);
+                const ceOrdered = ranked_ce
+                  .map(({ id }) => crossEncoderPool.find((p) => p.row.id === id) ?? null)
+                  .filter((c): c is typeof ranked[0] => c !== null && c !== undefined);
+                const ceIds = new Set(ranked_ce.map((x) => x.id));
+                const remaining = crossEncoderPool.filter((c) => !ceIds.has(c.row.id));
+                finalResults = [...ceOrdered, ...remaining].slice(0, topK);
+              } else {
+                finalResults = ranked.slice(0, topK);
+              }
+            } catch (ceErr) {
+              console.error("[recallContext] cross-encoder failed, falling back to RRF order:", ceErr);
               finalResults = ranked.slice(0, topK);
             }
-          } catch (ceErr) {
-            console.error("[recallContext] cross-encoder failed, falling back to RRF order:", ceErr);
+          } else {
             finalResults = ranked.slice(0, topK);
           }
-        } else {
-          finalResults = ranked.slice(0, topK);
+        } finally {
+          for (const { ephemeralFact } of ceEphemerals) {
+            ephemeralFact.drop();
+          }
         }
-      } finally {
-        for (const { ephemeralFact } of ceEphemerals) {
-          ephemeralFact.drop();
-        }
+      } else {
+        // Default fast path: zero 70B/8B or cross-encoder inference calls
+        finalResults = ranked.slice(0, topK);
       }
-
-      // Audit log & token usage
-      await logAudit(db, { orgId, userId: claims.userId, tokenId: claims.tokenId, action: "recall_context", ipAddress, userAgent, metadata: { query, projectKey, matchCount: finalResults.length } });
-      await logTokenUsage(db, claims.tokenId, "recall", tokensConsumed);
 
       // Update lastAccessedAt for recalled memories
       if (finalResults.length > 0) {
@@ -2049,13 +2204,28 @@ export async function handleMcpRequest(
         await logAudit(db, { orgId, userId: claims.userId, tokenId: claims.tokenId, action: "jit_access_requested", ipAddress, userAgent, metadata: { jitId, blockedCount: jitBlockedIds.length, toolName: "recall_context" } });
       }
 
-      // Consolidation middleware: always synthesise visible facts into a single
-      // dense context string before emitting. Redacted/pending entries are
-      // excluded from synthesis but still present in the raw results array.
+      // Redacted/pending entries are excluded from formatting but still present in raw results.
       const visibleResults = payloadResults.filter(
         (r) => r.fact !== "[REDACTED]" && r.fact !== "[APPROVAL PENDING]"
       );
-      const consolidatedContext = await consolidateContext(env.AI, query, visibleResults);
+      let consolidatedContext: string;
+      if (mode === "deep") {
+        consolidatedContext = await consolidateContext(env.AI, query, visibleResults);
+        tokensConsumed += estimateDeepModeTokens(
+          query,
+          visibleResults.map((v) => v.fact),
+          consolidatedContext,
+        );
+      } else {
+        consolidatedContext = formatFastContext(visibleResults);
+      }
+
+      const latencyMs = Date.now() - recallStartMs;
+      console.log(`[recall_context] mode=${mode} latencyMs=${latencyMs} estimatedTokens=${tokensConsumed} matches=${finalResults.length}`);
+
+      // Audit log & token usage
+      await logAudit(db, { orgId, userId: claims.userId, tokenId: claims.tokenId, action: "recall_context", ipAddress, userAgent, metadata: { query, projectKey, matchCount: finalResults.length, mode, latencyMs, estimatedTokens: tokensConsumed } });
+      await logTokenUsage(db, claims.tokenId, "recall", tokensConsumed);
 
       if (optimize) {
         // Legacy optimized path: return only the synthesised string.

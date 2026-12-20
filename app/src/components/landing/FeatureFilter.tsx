@@ -83,7 +83,7 @@ const FEATURES: Feature[] = [
   {
     icon: <IconSearch />,
     title: "GraphRAG Hybrid Retrieval",
-    desc: "bge-m3 semantic vectors, FTS5 keyword, and recency decay fused via RRF. GraphRAG entity expansion surfaces related facts automatically. Llama-3.3-70B cross-encoder reranking on top-20 candidates.",
+    desc: "bge-m3 semantic vectors, FTS5 keyword, and recency decay fused via RRF. GraphRAG entity expansion and deterministic deduplication run in fast mode (zero LLM calls), with optional gated deep reranking.",
     category: "developer",
     delay: 60,
   },
@@ -216,7 +216,7 @@ const FEATURES: Feature[] = [
   {
     icon: <IconSearch />,
     title: "Intelligent Memory Consolidation",
-    desc: "Retrieved memories are automatically de-duplicated and synthesized using Llama-3.1-8B into a single dense context string. Merges conflicting facts, removes redundancy, preserves authority markers. Reduces token consumption 30-50% for downstream agents.",
+    desc: "Retrieved memories are deterministically de-duplicated and grouped by category in fast mode (zero LLM calls), or synthesized in gated deep mode. Preserves authority markers and reduces token consumption.",
     category: "developer",
     delay: 960,
   },

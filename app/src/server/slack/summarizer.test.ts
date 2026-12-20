@@ -10,7 +10,6 @@ vi.mock("~/server/crypto", () => ({
   isEncrypted: vi.fn((text: string) => text.startsWith("encrypted:")),
   verifyToken: vi.fn(async () => true),
   extractTokenPrefix: vi.fn((token: string) => token.split("_")[1]),
-  getOrCreateVaultKey: vi.fn(async () => "mock-vault-key"),
 }));
 
 // Mock drizzle
@@ -131,7 +130,7 @@ U123456789: Agreed. Let's go with Postgres.`;
       });
 
       expect(mockRun).toHaveBeenCalled();
-      const call = mockRun.mock.calls[0];
+      const call = mockRun.mock.calls[0] as any[];
       expect(call[0]).toBe("@cf/meta/llama-3.1-8b-instruct-fp8");
       expect(call[1].messages).toHaveLength(2);
       expect(call[1].messages[0].role).toBe("system");
@@ -165,7 +164,7 @@ U123456789: Agreed. Let's go with Postgres.`;
       }
 
       const text = new TextDecoder().decode(
-        new Uint8Array(result.reduce((a, b) => [...a, ...b], []))
+        new Uint8Array(result.reduce<number[]>((a, b) => [...a, ...b], []))
       );
       expect(text).toBe("The team decided to use Postgres.");
     });
@@ -230,11 +229,13 @@ U123456789: Agreed. Let's go with Postgres.`;
         threadTs: "1609459200.000100",
         messages: [
           {
+            type: "message",
             user: "U123456789",
             text: "Let's migrate to a new tech stack",
             ts: "1609459200.000100",
           },
           {
+            type: "message",
             user: "U987654321",
             text: "I agree, Postgres is better",
             ts: "1609459200.000200",
@@ -256,7 +257,7 @@ U123456789: Agreed. Let's go with Postgres.`;
         channelId: "C123456789",
         threadTs: "1609459200.000100",
         messages: [
-          { user: "U123456789", text: "Message", ts: "1.0" },
+          { type: "message", user: "U123456789", text: "Message", ts: "1.0" },
         ],
       };
 

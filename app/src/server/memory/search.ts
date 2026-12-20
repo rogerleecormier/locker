@@ -20,6 +20,13 @@ import { isEncrypted, getOrCreateVaultKey, decryptEphemeral, type EphemeralPlain
 import { expandByEntityIds } from "~/server/graphRag";
 import { requireSession } from "~/server/session";
 import { verifyVaultAccess, checkQuota, logTokenUsage, logAudit, estimateEmbeddingTokens, parseScope } from "~/server/enterprise";
+import { getUserEffectivePlan, PlanGateError } from "~/server/planGate";
+import {
+  isDeepModeAllowed,
+  deduplicateMemoriesDeterministically,
+  estimateDeepModeTokens,
+  type RecallMode,
+} from "~/server/memory/recallFastPath";
 import {
   chunkedInSelect,
   decodeKeysetCursor,
@@ -183,26 +190,36 @@ const RecallContextSchema = z.object({
   topK: z.number().int().min(1).max(50).default(5),
   projectKey: zProjectKeyFn,
   isActive: z.boolean().default(true),
+  mode: z.enum(["fast", "deep"]).default("fast"),
 }).strict();
 
 export const recallContext = createServerFn({ method: "POST" })
   .inputValidator((data) => RecallContextSchema.parse(data))
   .handler(async ({ data, context }): Promise<Memory[]> => {
+    const recallStartMs = Date.now();
     const { env } = (context as unknown as CFContext).cloudflare;
     const user = await requireSession(env);
     const db = getDb(env);
+    const mode: RecallMode = data.mode ?? "fast";
 
     if (!user.id) throw new Error("Unauthorized: userId is required for vector query");
 
     const { allowed: vaultAllowed, orgId } = await verifyVaultAccess(db, user.id, data.projectKey);
     if (!vaultAllowed) throw new Error(`Forbidden: no access to vault scope '${data.projectKey}'`);
 
+    if (mode === "deep") {
+      const { planId } = await getUserEffectivePlan(db, user.id);
+      if (!isDeepModeAllowed(planId)) {
+        throw new PlanGateError("priorityAI", "enterprise", planId);
+      }
+    }
+
     const quotaCheck = await checkQuota(db, user.id, "session", "recall", orgId);
     if (!quotaCheck.allowed) throw new Error(`Quota Exceeded: ${quotaCheck.reason}`);
 
     const queryTrimmed = data.query;
     const embedding = await generateEmbedding(env.AI, queryTrimmed);
-    const tokensConsumed = estimateEmbeddingTokens(queryTrimmed);
+    let tokensConsumed = estimateEmbeddingTokens(queryTrimmed);
     const finalTopK = Math.min(data.topK ?? 5, 50);
 
     const VECTOR_CANDIDATE_K = Math.min(Math.max(finalTopK * 4, 40), 100);
@@ -301,10 +318,11 @@ export const recallContext = createServerFn({ method: "POST" })
 
       let finalOrder: string[] | null = null;
 
-      if (decryptedPool.length > 1) {
+      if (mode === "deep" && decryptedPool.length > 1) {
         try {
-          const contexts = decryptedPool.map((c) => c.fact.slice(0, 512));
-          const ceResult = await env.AI.run("@cf/baai/bge-reranker-base", { query: queryTrimmed, contexts });
+          const contexts = decryptedPool.map((c) => ({ text: c.fact.slice(0, 512) }));
+          const ceResult = await env.AI.run("@cf/baai/bge-reranker-base", { query: queryTrimmed, contexts } as any);
+          tokensConsumed += estimateDeepModeTokens(queryTrimmed, contexts.map((c) => c.text ?? ""), "");
           const scores = (ceResult as { data?: Array<{ score: number }> }).data ?? [];
           if (scores.length === decryptedPool.length) {
             finalOrder = decryptedPool
@@ -321,20 +339,21 @@ export const recallContext = createServerFn({ method: "POST" })
       const redactQuarantined = (r: Memory): Memory =>
         r.isQuarantined ? { ...r, fact: "[REDACTED - Pending Human Review]" } : r;
 
-      let result: Memory[];
+      let rawResult: Memory[];
       if (finalOrder && finalOrder.length > 0) {
         const poolMap = new Map(decryptedPool.map((c) => [c.row.id, c]));
         const ceOrdered = finalOrder.map((id) => poolMap.get(id)).filter((c): c is { row: Memory; fact: string } => c !== undefined);
         const authoritative = ceOrdered.filter((c) => c.row.authorityType === "authoritative");
         const contributed = ceOrdered.filter((c) => c.row.authorityType !== "authoritative");
-        result = [...authoritative, ...contributed].slice(0, finalTopK).map((c) => redactQuarantined({ ...c.row, fact: c.fact }));
+        rawResult = [...authoritative, ...contributed].map((c) => redactQuarantined({ ...c.row, fact: c.fact }));
       } else {
         const poolMap = new Map(decryptedPool.map((c) => [c.row.id, c]));
-        result = crossEncoderPool
-          .slice(0, finalTopK)
+        rawResult = crossEncoderPool
           .map(({ row }) => { const c = poolMap.get(row.id); return c ? redactQuarantined({ ...row, fact: c.fact }) : null; })
           .filter((r): r is Memory => r !== null);
       }
+
+      const result = deduplicateMemoriesDeterministically(rawResult).slice(0, finalTopK);
 
       const returnedIds = result.map((r) => r.id);
       if (returnedIds.length > 0) {
@@ -347,7 +366,9 @@ export const recallContext = createServerFn({ method: "POST" })
           .catch((err) => console.error("[recallContext] accessCount/lastAccessedAt update failed:", err));
       }
 
-      await logAudit(db, { orgId, userId: user.id, tokenId: "session", action: "recall_context", metadata: { query: data.query, projectKey: data.projectKey, matchCount: result.length } });
+      const latencyMs = Date.now() - recallStartMs;
+      console.log(`[recallContext] mode=${mode} latencyMs=${latencyMs} estimatedTokens=${tokensConsumed} matches=${result.length}`);
+      await logAudit(db, { orgId, userId: user.id, tokenId: "session", action: "recall_context", metadata: { query: data.query, projectKey: data.projectKey, matchCount: result.length, mode, latencyMs, estimatedTokens: tokensConsumed } });
       await logTokenUsage(db, "session", "recall", tokensConsumed);
 
       return result;

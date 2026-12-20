@@ -261,9 +261,6 @@ function Nav({ user }: { user: { id: string; name: string; email: string } }) {
             <Link to="/templates" className="px-3 py-1.5 rounded-lg text-xs md:text-sm font-medium text-text-muted hover:text-text hover:bg-surface2 transition-all no-underline" activeProps={{ className: "text-text bg-surface2 font-semibold" }}>
               Templates
             </Link>
-            <Link to="/import" className="px-3 py-1.5 rounded-lg text-xs md:text-sm font-medium text-text-muted hover:text-text hover:bg-surface2 transition-all no-underline" activeProps={{ className: "text-text bg-surface2 font-semibold" }}>
-              Import
-            </Link>
             <Link to="/organization" className="px-3 py-1.5 rounded-lg text-xs md:text-sm font-medium text-text-muted hover:text-text hover:bg-surface2 transition-all no-underline" activeProps={{ className: "text-text bg-surface2 font-semibold" }}>
               Team Space
             </Link>
@@ -583,14 +580,6 @@ function Nav({ user }: { user: { id: string; name: string; email: string } }) {
               activeProps={{ className: "text-text bg-surface2 font-semibold" }}
             >
               Templates
-            </Link>
-            <Link
-              to="/import"
-              onClick={() => setMobileMenuOpen(false)}
-              className="py-2.5 px-3 rounded-lg text-sm font-medium text-text-muted hover:text-text hover:bg-surface2 transition-colors no-underline"
-              activeProps={{ className: "text-text bg-surface2 font-semibold" }}
-            >
-              Import
             </Link>
             <Link
               to="/organization"

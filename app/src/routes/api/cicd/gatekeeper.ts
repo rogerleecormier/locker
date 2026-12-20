@@ -2,8 +2,9 @@ import { drizzle } from "drizzle-orm/d1";
 import { eq, and, sql } from "drizzle-orm";
 import { z } from "zod";
 import { memories, apiTokens } from "~/db/schema";
-import type { CloudflareEnv } from "~/types/cloudflare";
+import type { CloudflareEnv, PrGatekeeperMessage } from "~/types/cloudflare";
 import { verifyToken, extractTokenPrefix, decrypt, isEncrypted, getOrCreateVaultKey } from "~/server/crypto";
+import { requireFeature, requireOrgFeature, PlanGateError } from "~/server/planGate";
 
 // ─── Request schema ────────────────────────────────────────────────────────────
 
@@ -174,7 +175,19 @@ function formatDiff(
   return parts.join("\n\n") || "(empty diff)";
 }
 
-const GATEKEEPER_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8" as const;
+const GATEKEEPER_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast" as const;
+
+/**
+ * Async Queue consumer for PR Policy Gatekeeper analysis using Llama 3.3 70B.
+ */
+export async function processPrGatekeeperJob(
+  env: CloudflareEnv,
+  job: PrGatekeeperMessage
+): Promise<GatekeeperAIResponse> {
+  const db = drizzle(env.DB);
+  const rules = await fetchVaultRules(db, env, job.userId, job.projectKey ?? null);
+  return evaluateWithAI(env.AI, rules, job.diffSummary);
+}
 
 /** Call Workers AI with a structured prompt and parse the boolean result. */
 async function evaluateWithAI(
@@ -267,6 +280,28 @@ export default {
       return jsonResponse({ error: "Unauthorized." }, 401);
     }
 
+    // ── Feature gate (PR Policy Gatekeeper requires Team / Agency Core+) ──────
+    try {
+      if (project_key?.startsWith("org:")) {
+        await requireOrgFeature(db, project_key.slice(4), "prGatekeeper", env);
+      } else {
+        await requireFeature(db, claims.userId, "prGatekeeper", env);
+      }
+    } catch (err) {
+      if (err instanceof PlanGateError) {
+        return jsonResponse(
+          {
+            error: err.message,
+            code: "PLAN_UPGRADE_REQUIRED",
+            requiredPlan: err.requiredPlan,
+            currentPlan: err.currentPlan,
+          },
+          403
+        );
+      }
+      throw err;
+    }
+
     // ── Fetch vault rules ───────────────────────────────────────────────────────
     let rules: string[];
     try {
@@ -282,6 +317,17 @@ export default {
 
     // ── Build diff summary ──────────────────────────────────────────────────────
     const diffSummary = formatDiff(package_json_diff, architecture_diff);
+
+    // If async queue processing is requested and ARCHIVE_QUEUE is bound, enqueue 70B analysis
+    if (new URL(request.url).searchParams.get("async") === "true" && env.ARCHIVE_QUEUE?.send) {
+      await env.ARCHIVE_QUEUE.send({
+        type: "pr_gatekeeper",
+        userId: claims.userId,
+        projectKey: project_key ?? null,
+        diffSummary,
+      });
+      return jsonResponse({ queued: true }, 202);
+    }
 
     // ── AI evaluation ───────────────────────────────────────────────────────────
     let evaluation: GatekeeperAIResponse;

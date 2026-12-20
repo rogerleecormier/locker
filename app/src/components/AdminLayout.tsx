@@ -99,8 +99,8 @@ export function AdminLayout({ activeSection, onSectionChange, children, isOrgAdm
         </div>
       </header>
 
-      <div style={styles.layout}>
-        <aside style={styles.sidebar}>
+      <div className="flex flex-col md:flex-row flex-1 max-w-[1400px] mx-auto w-full">
+        <aside className="w-full md:w-[240px] md:shrink-0 border-b md:border-b-0 md:border-r border-border py-4 md:py-5 bg-surface md:sticky md:top-0 md:h-[calc(100vh-76px)] overflow-y-auto">
           {SECTIONS.filter((s) => sectionVisible(s.key)).map((section, sectionIdx) => {
             const items = MENU_ITEMS.filter((m) => m.category === section.key);
             const isActive = activeCategory === section.key;
@@ -144,7 +144,7 @@ export function AdminLayout({ activeSection, onSectionChange, children, isOrgAdm
           })}
         </aside>
 
-        <main style={styles.mainContent}>{children}</main>
+        <main className="flex-1 min-w-0 p-4 md:p-8 overflow-y-auto">{children}</main>
       </div>
     </div>
   );

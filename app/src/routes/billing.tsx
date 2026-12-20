@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import { createServerFn } from "@tanstack/react-start";
 import { drizzle } from "drizzle-orm/d1";
-import { PLANS, PLAN_ORDER, SELF_SERVE_PLAN_ORDER, resolvePlan, isBusinessOrAbove, type PlanId } from "~/lib/plans";
+import { PLANS, SELF_SERVE_PLAN_ORDER, resolvePlan, type PlanId, type BillingInterval } from "~/lib/plans";
 import { PlanCard, PlanBadge } from "~/components/PaywallGate";
 import { getUserEffectivePlan, getUserUsageStats } from "~/server/planGate";
 import { requireSession } from "~/server/session";
@@ -43,7 +43,7 @@ export const getBillingInfo = createServerFn({ method: "GET" }).handler(
       .where(eq(userPlans.userId, user.id))
       .limit(1)
       .all();
-    const personalPlanId = personalPlanRow[0] ? resolvePlan(personalPlanRow[0].plan) : "free" as const;
+    const personalPlanId = personalPlanRow[0] ? resolvePlan(personalPlanRow[0].plan) : "sandbox" as const;
 
     const memoriesCount = await db
       .select({ count: sql<number>`COUNT(*)` })
@@ -103,7 +103,7 @@ export const getBillingInfo = createServerFn({ method: "GET" }).handler(
       monthlyTokens = Number(usageRows[0]?.tokens ?? 0);
     }
 
-    const usageStats = planId !== "free" ? await getUserUsageStats(db, user.id) : [];
+    const usageStats = planId !== "sandbox" ? await getUserUsageStats(db, user.id) : [];
 
     const userPlanRow = await db
       .select({ billingCustomerId: userPlans.billingCustomerId })
@@ -255,7 +255,7 @@ export function useBillingData() {
 
 export function MyUsageSection() {
   const { data: billing, isLoading } = useBillingData();
-  const currentPlan: PlanId = billing?.planId ?? "free";
+  const currentPlan: PlanId = billing?.planId ?? "sandbox";
   const limits = PLANS[currentPlan].limits;
 
   if (isLoading) return <p className="text-text-muted text-xs animate-pulse font-medium">Loading…</p>;
@@ -279,7 +279,7 @@ export function MyUsageSection() {
         </div>
       </section>
 
-      {currentPlan !== "free" && billing?.usageStats && (
+      {currentPlan !== "sandbox" && billing?.usageStats && (
         <section className="bg-surface border border-border rounded-2xl p-5 flex flex-col gap-4 shadow-xs">
           <h2 className="text-base font-bold text-text select-none">
             Token Usage Analytics{" "}
@@ -309,6 +309,7 @@ export function MyBillingSection() {
   const { data: billing, isLoading } = useBillingData();
   const [upgradingId, setUpgradingId] = useState<string | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
+  const [billingInterval, setBillingInterval] = useState<BillingInterval>("monthly");
   const [stripeError, setStripeError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
@@ -324,11 +325,11 @@ export function MyBillingSection() {
     }
   }, []);
 
-  async function handleUpgrade() {
-    setUpgradingId("personal");
+  async function handleUpgrade(targetPlan: "team" | "scale" = "team") {
+    setUpgradingId(`personal-${targetPlan}`);
     setStripeError(null);
     try {
-      const res = await createCheckoutSession({ data: { orgId: undefined } });
+      const res = await createCheckoutSession({ data: { orgId: undefined, plan: targetPlan, interval: billingInterval } });
       if (res?.url) window.location.href = res.url;
       else throw new Error("No checkout URL returned.");
     } catch (err: any) {
@@ -352,8 +353,8 @@ export function MyBillingSection() {
 
   if (isLoading) return <p className="text-text-muted text-xs animate-pulse font-medium">Loading…</p>;
 
-  const personalPlan: PlanId = billing?.personalPlanId ?? "free";
-  const effectivePlan: PlanId = billing?.planId ?? "free";
+  const personalPlan: PlanId = billing?.personalPlanId ?? "sandbox";
+  const effectivePlan: PlanId = billing?.planId ?? "sandbox";
   const elevatedByOrg = effectivePlan !== personalPlan;
 
   return (
@@ -417,41 +418,59 @@ export function MyBillingSection() {
             </div>
             <p className="text-xs text-text-muted -mt-2 leading-relaxed">Your personal subscription tier.</p>
 
-            {personalPlan === "free" && (
+            {personalPlan === "sandbox" && (
               <div className="flex flex-col gap-3">
                 <p className="text-xs md:text-sm text-text-muted leading-relaxed">
-                  You're on the free plan. Upgrade to unlock more memories, recalls, and advanced analytics.
+                  You're on the Sandbox plan ($0, 1 vault, max 2 users). Upgrade to per-seat Team / Agency Core or Scale / Compliance.
                 </p>
                 <div className="flex gap-2.5 flex-wrap mt-1 items-center">
                   <div className="relative group">
                     <Button
-                      onClick={billing?.enableBusinessPlans ? handleUpgrade : undefined}
+                      onClick={billing?.enableBusinessPlans ? () => handleUpgrade("team") : undefined}
                       disabled={!billing?.enableBusinessPlans || upgradingId !== null}
                       className="font-bold text-xs select-none h-9 px-4"
                     >
-                      {upgradingId === "personal" ? "Redirecting to Checkout…" : "Upgrade to Business"}
+                      {upgradingId === "personal-team" ? "Redirecting to Checkout…" : "Upgrade to Team ($29/seat/mo)"}
                     </Button>
                     {!billing?.enableBusinessPlans && (
                       <div className="absolute bottom-full left-0 mb-2 w-56 bg-surface2 border border-border rounded-lg px-3 py-2 text-xs text-text-muted shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
-                        Business plan upgrades are disabled. Enable them in{" "}
+                        Paid plan upgrades are disabled. Enable them in{" "}
                         <span className="text-accent font-semibold">Site Admin → Site Configuration</span>.
                       </div>
                     )}
                   </div>
+                  <Button
+                    onClick={billing?.enableBusinessPlans ? () => handleUpgrade("scale") : undefined}
+                    disabled={!billing?.enableBusinessPlans || upgradingId !== null}
+                    variant="outline"
+                    className="font-bold text-xs select-none h-9 px-4 border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10"
+                  >
+                    {upgradingId === "personal-scale" ? "Redirecting…" : "Upgrade to Scale ($59/seat/mo)"}
+                  </Button>
                   {billing?.enableEnterprisePlans && (
-                    <a href="mailto:enterprise@locker.rcormier.dev" className="inline-flex items-center justify-center h-9 px-4 rounded-lg border border-amber-500/30 text-amber-400 hover:border-amber-500/50 hover:bg-amber-500/5 text-xs font-bold transition-all text-center select-none">
-                      Contact Sales for Enterprise
+                    <a href="mailto:enterprise@locker.rcormier.dev?subject=Enterprise%20BYOC%20Inquiry" className="inline-flex items-center justify-center h-9 px-4 rounded-lg border border-amber-500/30 text-amber-400 hover:border-amber-500/50 hover:bg-amber-500/5 text-xs font-bold transition-all text-center select-none">
+                      Enterprise BYOC
                     </a>
                   )}
                 </div>
               </div>
             )}
 
-            {(personalPlan === "business" || personalPlan === "business_comp") && (
+            {(personalPlan === "team" || personalPlan === "team_comp" || personalPlan === "scale") && (
               <div className="flex gap-2.5 flex-wrap items-center mt-1">
+                {personalPlan !== "scale" && (
+                  <Button
+                    onClick={billing?.enableBusinessPlans ? () => handleUpgrade("scale") : undefined}
+                    disabled={!billing?.enableBusinessPlans || upgradingId !== null}
+                    variant="outline"
+                    className="h-9 px-4 font-bold text-xs border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10"
+                  >
+                    {upgradingId === "personal-scale" ? "Redirecting…" : "Upgrade to Scale / Compliance"}
+                  </Button>
+                )}
                 <div className="relative group">
                   <a
-                    href={billing?.enableEnterprisePlans ? "mailto:enterprise@locker.rcormier.dev" : undefined}
+                    href={billing?.enableEnterprisePlans ? "mailto:enterprise@locker.rcormier.dev?subject=Enterprise%20BYOC%20Inquiry" : undefined}
                     onClick={!billing?.enableEnterprisePlans ? (e) => e.preventDefault() : undefined}
                     className={`inline-flex items-center justify-center h-9 px-4 rounded-lg border text-xs font-bold transition-all text-center select-none ${
                       billing?.enableEnterprisePlans
@@ -459,7 +478,7 @@ export function MyBillingSection() {
                         : "border-border text-text-muted opacity-50 cursor-not-allowed"
                     }`}
                   >
-                    Upgrade to Enterprise
+                    Enterprise BYOC
                   </a>
                   {!billing?.enableEnterprisePlans && (
                     <div className="absolute bottom-full left-0 mb-2 w-56 bg-surface2 border border-border rounded-lg px-3 py-2 text-xs text-text-muted shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
@@ -470,7 +489,7 @@ export function MyBillingSection() {
                 </div>
                 {billing?.hasBillingCustomer && (
                   <Button onClick={handlePortal} disabled={portalLoading} variant="ghost" className="h-9 text-xs text-error hover:text-error hover:bg-error/5 hover:border-error/25 px-3">
-                    {portalLoading ? "Opening…" : "Downgrade / Cancel"}
+                    {portalLoading ? "Opening…" : "Manage / Cancel"}
                   </Button>
                 )}
               </div>
@@ -486,14 +505,37 @@ export function MyBillingSection() {
           </section>
 
           <section className="flex flex-col gap-4">
-            <h2 className="text-base font-bold text-text select-none">Available Plans</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="flex items-center justify-between flex-wrap gap-3">
+              <h2 className="text-base font-bold text-text select-none">Available Plans</h2>
+              <div className="inline-flex items-center bg-surface2 border border-border rounded-lg p-0.5 text-xs select-none">
+                <button
+                  type="button"
+                  onClick={() => setBillingInterval("monthly")}
+                  className={`px-3 py-1 rounded-md font-semibold transition-colors ${billingInterval === "monthly" ? "bg-accent text-white" : "text-text-muted hover:text-text"}`}
+                >
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBillingInterval("annual")}
+                  className={`px-3 py-1 rounded-md font-semibold transition-colors ${billingInterval === "annual" ? "bg-accent text-white" : "text-text-muted hover:text-text"}`}
+                >
+                  Annual (Save 17%)
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
               {SELF_SERVE_PLAN_ORDER.map((planId) => (
                 <PlanCard
                   key={planId}
                   plan={PLANS[planId]}
-                  isCurrentPlan={planId === personalPlan || (planId === "business" && personalPlan === "business_comp")}
-                  onSelect={planId === "business" && personalPlan === "free" ? handleUpgrade : undefined}
+                  billingInterval={billingInterval}
+                  isCurrentPlan={planId === personalPlan || (planId === "team" && personalPlan === "team_comp")}
+                  onSelect={
+                    (planId === "team" || planId === "scale") && personalPlan !== planId
+                      ? () => handleUpgrade(planId)
+                      : undefined
+                  }
                   upgradesEnabled={planId === "enterprise" ? !!billing?.enableEnterprisePlans : !!billing?.enableBusinessPlans}
                 />
               ))}
@@ -537,13 +579,14 @@ export function OrgBillingSection() {
   const { data: billing, isLoading } = useBillingData();
   const [upgradingId, setUpgradingId] = useState<string | null>(null);
   const [portalLoadingId, setPortalLoadingId] = useState<string | null>(null);
+  const [billingInterval, setBillingInterval] = useState<BillingInterval>("monthly");
   const [stripeError, setStripeError] = useState<string | null>(null);
 
-  async function handleOrgUpgrade(orgId: string) {
-    setUpgradingId(orgId);
+  async function handleOrgUpgrade(orgId: string, targetPlan: "team" | "scale" = "team") {
+    setUpgradingId(`${orgId}-${targetPlan}`);
     setStripeError(null);
     try {
-      const res = await createCheckoutSession({ data: { orgId } });
+      const res = await createCheckoutSession({ data: { orgId, plan: targetPlan, interval: billingInterval } });
       if (res?.url) window.location.href = res.url;
       else throw new Error("No checkout URL returned.");
     } catch (err: any) {
@@ -633,35 +676,53 @@ export function OrgBillingSection() {
 
                   {canManage && (
                     <div className="flex gap-2 flex-wrap justify-end self-start md:self-auto select-none mt-2 md:mt-0">
-                      {orgPlan === "free" && (
+                      {orgPlan === "sandbox" && (
                         <>
                           <div className="relative group">
                             <Button
-                              onClick={billing?.enableBusinessPlans ? () => handleOrgUpgrade(org.id) : undefined}
+                              onClick={billing?.enableBusinessPlans ? () => handleOrgUpgrade(org.id, "team") : undefined}
                               disabled={!billing?.enableBusinessPlans || isUpgrading || upgradingId !== null}
                               className="h-9 px-4 font-bold text-xs"
                             >
-                              {isUpgrading ? "Redirecting…" : "Upgrade to Business"}
+                              {upgradingId === `${org.id}-team` ? "Redirecting…" : "Upgrade to Team"}
                             </Button>
                             {!billing?.enableBusinessPlans && (
                               <div className="absolute bottom-full left-0 mb-2 w-56 bg-surface2 border border-border rounded-lg px-3 py-2 text-xs text-text-muted shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
-                                Business plan upgrades are disabled. Enable them in{" "}
+                                Paid plan upgrades are disabled. Enable them in{" "}
                                 <span className="text-accent font-semibold">Site Admin → Site Configuration</span>.
                               </div>
                             )}
                           </div>
+                          <Button
+                            onClick={billing?.enableBusinessPlans ? () => handleOrgUpgrade(org.id, "scale") : undefined}
+                            disabled={!billing?.enableBusinessPlans || upgradingId !== null}
+                            variant="outline"
+                            className="h-9 px-4 font-bold text-xs border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10"
+                          >
+                            {upgradingId === `${org.id}-scale` ? "Redirecting…" : "Upgrade to Scale"}
+                          </Button>
                           {billing?.enableEnterprisePlans && (
-                            <a href="mailto:enterprise@locker.rcormier.dev" className="inline-flex items-center justify-center h-9 px-4 rounded-lg border border-amber-500/30 text-amber-400 hover:border-amber-500/50 hover:bg-amber-500/5 text-xs font-bold transition-all text-center">
-                              Enterprise
+                            <a href="mailto:enterprise@locker.rcormier.dev?subject=Enterprise%20BYOC%20Inquiry" className="inline-flex items-center justify-center h-9 px-4 rounded-lg border border-amber-500/30 text-amber-400 hover:border-amber-500/50 hover:bg-amber-500/5 text-xs font-bold transition-all text-center">
+                              Enterprise BYOC
                             </a>
                           )}
                         </>
                       )}
-                      {(orgPlan === "business" || orgPlan === "business_comp") && (
+                      {(orgPlan === "team" || orgPlan === "team_comp" || orgPlan === "scale") && (
                         <>
+                          {orgPlan !== "scale" && (
+                            <Button
+                              onClick={billing?.enableBusinessPlans ? () => handleOrgUpgrade(org.id, "scale") : undefined}
+                              disabled={!billing?.enableBusinessPlans || upgradingId !== null}
+                              variant="outline"
+                              className="h-9 px-4 font-bold text-xs border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10"
+                            >
+                              {upgradingId === `${org.id}-scale` ? "Redirecting…" : "Upgrade to Scale"}
+                            </Button>
+                          )}
                           <div className="relative group">
                             <a
-                              href={billing?.enableEnterprisePlans ? "mailto:enterprise@locker.rcormier.dev" : undefined}
+                              href={billing?.enableEnterprisePlans ? "mailto:enterprise@locker.rcormier.dev?subject=Enterprise%20BYOC%20Inquiry" : undefined}
                               onClick={!billing?.enableEnterprisePlans ? (e) => e.preventDefault() : undefined}
                               className={`inline-flex items-center justify-center h-9 px-4 rounded-lg border text-xs font-bold transition-all text-center ${
                                 billing?.enableEnterprisePlans
@@ -669,7 +730,7 @@ export function OrgBillingSection() {
                                   : "border-border text-text-muted opacity-50 cursor-not-allowed"
                               }`}
                             >
-                              Upgrade to Enterprise
+                              Enterprise BYOC
                             </a>
                             {!billing?.enableEnterprisePlans && (
                               <div className="absolute bottom-full left-0 mb-2 w-56 bg-surface2 border border-border rounded-lg px-3 py-2 text-xs text-text-muted shadow-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">
@@ -684,7 +745,7 @@ export function OrgBillingSection() {
                         </>
                       )}
                       {orgPlan === "enterprise" && (
-                        <a href="mailto:enterprise@locker.rcormier.dev" className="inline-flex items-center justify-center h-9 px-4 rounded-lg border border-border text-text hover:border-text-muted hover:bg-surface2 text-xs font-semibold transition-all text-center">
+                        <a href="mailto:enterprise@locker.rcormier.dev?subject=Enterprise%20BYOC%20Inquiry" className="inline-flex items-center justify-center h-9 px-4 rounded-lg border border-border text-text hover:border-text-muted hover:bg-surface2 text-xs font-semibold transition-all text-center">
                           Contact Sales to Change Plan
                         </a>
                       )}
@@ -698,12 +759,31 @@ export function OrgBillingSection() {
       </section>
 
       <section className="flex flex-col gap-4">
-        <h2 className="text-base font-bold text-text select-none">Available Organization Plans</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <h2 className="text-base font-bold text-text select-none">Available Organization Plans</h2>
+          <div className="inline-flex items-center bg-surface2 border border-border rounded-lg p-0.5 text-xs select-none">
+            <button
+              type="button"
+              onClick={() => setBillingInterval("monthly")}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${billingInterval === "monthly" ? "bg-accent text-white" : "text-text-muted hover:text-text"}`}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillingInterval("annual")}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors ${billingInterval === "annual" ? "bg-accent text-white" : "text-text-muted hover:text-text"}`}
+            >
+              Annual (Save 17%)
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
           {SELF_SERVE_PLAN_ORDER.map((planId) => (
             <PlanCard
               key={planId}
               plan={PLANS[planId]}
+              billingInterval={billingInterval}
               isCurrentPlan={false}
               upgradesEnabled={planId === "enterprise" ? !!billing?.enableEnterprisePlans : !!billing?.enableBusinessPlans}
             />

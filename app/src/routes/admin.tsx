@@ -4,7 +4,25 @@ import { createServerFn } from "@tanstack/react-start";
 import { drizzle } from "drizzle-orm/d1";
 import { sql, eq, and, or, like, desc, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { memories, organizations, orgQuotas, organizationMembers, users, accounts, userPlans, planEvents, systemSettings, auditLogs, apiTokens, memoryVersions, tokenUsages, webhookEvents, featureOverrides, vaults } from "~/db/schema";
+import { memories, organizations, orgQuotas, organizationMembers, users, accounts, userPlans, planEvents, systemSettings, auditLogs, apiTokens, memoryVersions, tokenUsages, webhookEvents, featureOverrides, vaults, memoryRecommendations, jitAccessRequests, auditSnapshots } from "~/db/schema";
+import {
+  tenantDatabases,
+  d1ShardWorkers,
+  d1WarmPool,
+  controlAuditLogs,
+  workosWebhookEvents,
+  ssoConfigs,
+  ssoDomains,
+  oauthClients,
+  oauthAccessTokensV2,
+  oauthRefreshTokens,
+  MCP_PERM_RECALL,
+  MCP_PERM_COMMIT,
+  MCP_PERM_UPDATE,
+  MCP_PERM_DELETE,
+} from "~/db/controlSchema";
+import { getControlDb } from "~/server/tenantDb";
+import { isDeepModeAllowed } from "~/server/memory/recallFastPath";
 import { requireAdmin } from "~/server/session";
 import { updateSubscriptionSeats } from "~/server/billing";
 import { seedNewUserMemory } from "~/server/auth";
@@ -37,7 +55,7 @@ const CreateUserAdminSchema = z.object({
   name:     z.string().min(1).max(256).transform((s) => s.trim()),
   email:    z.string().email().max(320).transform((s) => s.trim().toLowerCase()),
   password: z.string().min(8).max(1024).optional(),
-  plan:     z.enum(["free", "business", "business_comp", "enterprise"]).default("free"),
+  plan:     z.enum(["sandbox", "team", "team_comp", "scale", "enterprise", "free", "business", "business_comp"]).default("sandbox"),
 }).strict();
 
 const UpdateUserAdminSchema = z.object({
@@ -53,7 +71,7 @@ const UserIdSchema = z.object({
 
 const UpdateUserPlanAdminSchema = z.object({
   userId: zAdminUserId,
-  plan:   z.enum(["free", "business", "business_comp", "enterprise"]),
+  plan:   z.enum(["sandbox", "team", "team_comp", "scale", "enterprise", "free", "business", "business_comp"]),
 }).strict();
 
 const SetUserPasswordAdminSchema = z.object({
@@ -254,7 +272,7 @@ export type ManagedTierInfo = {
   masterKekRef: string | null;
   billingCustomerId: string | null;
   billingSubscriptionId: string | null;
-  billingPlan: "free" | "business" | "business_comp" | "enterprise";
+  billingPlan: "sandbox" | "team" | "team_comp" | "scale" | "enterprise" | "free" | "business" | "business_comp";
 };
 
 export const getManagedTierInfo = createServerFn({ method: "GET" })
@@ -431,7 +449,7 @@ export const createUserAdmin = createServerFn({ method: "POST" })
     // Insert plan
     await db.insert(userPlans).values({
       userId,
-      plan: (data.plan || "free") as "free" | "business" | "business_comp" | "enterprise",
+      plan: (data.plan || "sandbox") as "sandbox" | "team" | "team_comp" | "scale" | "enterprise" | "free" | "business" | "business_comp",
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -540,7 +558,7 @@ export const updateUserPlanAdmin = createServerFn({ method: "POST" })
     const existing = await db.select().from(userPlans).where(eq(userPlans.userId, data.userId)).all();
     const oldPlan = existing[0]?.plan || "free";
 
-    const planValue = data.plan as "free" | "business" | "business_comp" | "enterprise";
+    const planValue = data.plan as "sandbox" | "team" | "team_comp" | "scale" | "enterprise" | "free" | "business" | "business_comp";
     if (existing.length > 0) {
       await db
         .update(userPlans)
@@ -1359,6 +1377,380 @@ export const getSiteWebhookEvents = createServerFn({ method: "GET" })
       .all();
 
     return { events: rows ?? [] };
+  });
+
+// ── Platform Governance, Tenant Isolation, MCP Auth, Stage 3.1 & 3.2 Health ───
+
+export type PlatformGovernanceOverview = {
+  tenantIsolation: {
+    activeTenantDbs: number;
+    provisioningTenantDbs: number;
+    archivedTenantDbs: number;
+    warmPoolCount: number;
+    shardWorkers: Array<{
+      shardWorkerId: string;
+      serviceBinding: string;
+      activeBindingsCount: number;
+      status: string;
+    }>;
+    recentTenants: Array<{
+      tenantId: string;
+      databaseName: string;
+      shardWorkerId: string;
+      status: string;
+      sizeBytes: number;
+      schemaVersion: number;
+    }>;
+  };
+  retrievalAndGovernance: {
+    defaultRecallMode: "fast";
+    deepModeRequiresEnterpriseOrPriorityAi: boolean;
+    deepModeAllowedSampleEnterprise: boolean;
+    deepModeAllowedSampleBusiness: boolean;
+    last7dTokensConsumed: number;
+    last7dRecalls: number;
+    quarantinedDlpCount: number;
+    pendingRecommendations: number;
+    pendingJitRequests: number;
+    merkleSnapshotCount: number;
+  };
+  mcpAuth: {
+    oauthProtectedResourcePath: string;
+    oauthClientCount: number;
+    activeOAuthAccessTokens: number;
+    activeOAuthRefreshTokens: number;
+    recentOAuthTokens: Array<{
+      id: string;
+      userId: string;
+      clientId: string;
+      expiresAt: number;
+      scopes: string;
+    }>;
+    ciServiceTokens: Array<{
+      id: string;
+      name: string;
+      userId: string;
+      tokenPrefix: string | null;
+      scopeType: string;
+      scopeId: string | null;
+      permissions: number;
+      permissionLabels: string[];
+      expiresAt: number | null;
+      lastUsedAt: number | null;
+    }>;
+  };
+  stage31WipeLogs: Array<{
+    id: string;
+    orgId: string | null;
+    actorUserId: string | null;
+    action: string;
+    targetId: string | null;
+    createdAt: number;
+  }>;
+  stage32Workos: {
+    recentEvents: Array<{
+      id: string;
+      eventType: string;
+      workosOrgId: string | null;
+      eventUpdatedAt: string | null;
+      processedAt: number;
+    }>;
+    totalEvents: number;
+    ssoOrgs: Array<{
+      orgId: string;
+      orgName: string;
+      provider: string;
+      isActive: boolean;
+      enforced: boolean;
+      scimEnabled: boolean;
+      scimRootGroupId: string | null;
+      domains: string[];
+    }>;
+  };
+};
+
+function decodePermissionBitmask(mask: number): string[] {
+  const labels: string[] = [];
+  if (mask & MCP_PERM_RECALL) labels.push("RECALL");
+  if (mask & MCP_PERM_COMMIT) labels.push("COMMIT");
+  if (mask & MCP_PERM_UPDATE) labels.push("UPDATE");
+  if (mask & MCP_PERM_DELETE) labels.push("DELETE");
+  return labels.length > 0 ? labels : ["NONE"];
+}
+
+export const getPlatformGovernanceOverview = createServerFn({ method: "GET" }).handler(
+  async ({ context }): Promise<PlatformGovernanceOverview> => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    await requireAdmin(env);
+
+    const controlDb = getControlDb(env);
+    const db = drizzle(env.DB, {
+      schema: { memories, memoryRecommendations, jitAccessRequests, auditSnapshots, tokenUsages },
+    });
+
+    // 1. Tenant D1 isolation
+    let tenantRows: any[] = [];
+    let shardRows: any[] = [];
+    let warmCount = 0;
+    try {
+      tenantRows = await controlDb.select().from(tenantDatabases).orderBy(desc(tenantDatabases.updatedAt)).limit(50).all();
+    } catch { tenantRows = []; }
+    try {
+      shardRows = await controlDb.select().from(d1ShardWorkers).all();
+    } catch { shardRows = []; }
+    try {
+      const warmRes = await controlDb.select({ c: sql<number>`count(*)` }).from(d1WarmPool).get();
+      warmCount = Number(warmRes?.c ?? 0);
+    } catch { warmCount = 0; }
+
+    // 2. Retrieval & Governance
+    const sevenDaysAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+    let last7dTokens = 0;
+    let last7dRecalls = 0;
+    try {
+      const usageAgg = await db
+        .select({
+          tokens: sql<number>`coalesce(sum(${tokenUsages.tokensConsumed}), 0)`,
+          recalls: sql<number>`coalesce(sum(${tokenUsages.recallCount}), 0)`,
+        })
+        .from(tokenUsages)
+        .where(sql`${tokenUsages.date} >= ${sevenDaysAgo}`)
+        .get();
+      last7dTokens = Number(usageAgg?.tokens ?? 0);
+      last7dRecalls = Number(usageAgg?.recalls ?? 0);
+    } catch { /* ignore */ }
+
+    const countTable = async (q: Promise<{ c: number } | undefined>) => {
+      try {
+        const r = await q;
+        return Number(r?.c ?? 0);
+      } catch {
+        return 0;
+      }
+    };
+
+    const [quarantinedDlpCount, pendingRecommendations, pendingJitRequests, merkleSnapshotCount] =
+      await Promise.all([
+        countTable(
+          db.select({ c: sql<number>`count(*)` }).from(memories).where(eq(memories.isQuarantined, true)).get(),
+        ),
+        countTable(
+          db.select({ c: sql<number>`count(*)` }).from(memoryRecommendations).where(eq(memoryRecommendations.status, "pending")).get(),
+        ),
+        countTable(
+          db.select({ c: sql<number>`count(*)` }).from(jitAccessRequests).where(eq(jitAccessRequests.status, "pending")).get(),
+        ),
+        countTable(
+          db.select({ c: sql<number>`count(*)` }).from(auditSnapshots).get(),
+        ),
+      ]);
+
+    // 3. MCP OAuth 2.1 & CI/Service Tokens
+    const now = Date.now();
+    let oauthClientCount = 0;
+    let activeOAuthAccessTokens = 0;
+    let activeOAuthRefreshTokens = 0;
+    let recentOAuthTokens: PlatformGovernanceOverview["mcpAuth"]["recentOAuthTokens"] = [];
+    let ciServiceTokens: PlatformGovernanceOverview["mcpAuth"]["ciServiceTokens"] = [];
+
+    try {
+      oauthClientCount = await countTable(controlDb.select({ c: sql<number>`count(*)` }).from(oauthClients).get());
+      activeOAuthAccessTokens = await countTable(
+        controlDb.select({ c: sql<number>`count(*)` }).from(oauthAccessTokensV2).where(sql`${oauthAccessTokensV2.expiresAt} > ${now}`).get(),
+      );
+      activeOAuthRefreshTokens = await countTable(
+        controlDb.select({ c: sql<number>`count(*)` }).from(oauthRefreshTokens).where(sql`${oauthRefreshTokens.expiresAt} > ${now}`).get(),
+      );
+      const tokenRows = await controlDb
+        .select({
+          id: oauthAccessTokensV2.id,
+          userId: oauthAccessTokensV2.userId,
+          clientId: oauthAccessTokensV2.clientId,
+          expiresAt: oauthAccessTokensV2.expiresAt,
+          scopes: oauthAccessTokensV2.scopes,
+        })
+        .from(oauthAccessTokensV2)
+        .orderBy(desc(oauthAccessTokensV2.createdAt))
+        .limit(15)
+        .all();
+      recentOAuthTokens = tokenRows.map((t) => ({
+        id: t.id,
+        userId: t.userId ?? "",
+        clientId: t.clientId,
+        expiresAt: Number(t.expiresAt),
+        scopes: typeof t.scopes === "string" ? t.scopes : JSON.stringify(t.scopes ?? []),
+      }));
+    } catch { /* ignore */ }
+
+    try {
+      const apiRows = await controlDb
+        .select({
+          id: apiTokens.id,
+          name: apiTokens.name,
+          userId: apiTokens.userId,
+          tokenPrefix: apiTokens.tokenPrefix,
+          scopeType: apiTokens.scopeType,
+          scopeId: apiTokens.scopeId,
+          permissions: apiTokens.permissions,
+          expiresAt: apiTokens.expiresAt,
+          lastUsedAt: apiTokens.lastUsedAt,
+        })
+        .from(apiTokens)
+        .orderBy(desc(apiTokens.createdAt))
+        .limit(25)
+        .all();
+      ciServiceTokens = apiRows.map((t) => ({
+        ...t,
+        permissionLabels: decodePermissionBitmask(Number(t.permissions ?? 0)),
+      }));
+    } catch { /* ignore */ }
+
+    // 4. Stage 3.1 Control Audit Wipe Logs
+    let stage31WipeLogs: PlatformGovernanceOverview["stage31WipeLogs"] = [];
+    try {
+      const wipeRows = await controlDb
+        .select({
+          id: controlAuditLogs.id,
+          orgId: controlAuditLogs.orgId,
+          actorUserId: controlAuditLogs.actorUserId,
+          action: controlAuditLogs.action,
+          targetId: controlAuditLogs.tenantId,
+          createdAt: controlAuditLogs.timestamp,
+        })
+        .from(controlAuditLogs)
+        .orderBy(desc(controlAuditLogs.timestamp))
+        .limit(20)
+        .all();
+      stage31WipeLogs = wipeRows;
+    } catch { stage31WipeLogs = []; }
+
+    // 5. Stage 3.2 WorkOS Webhook & SSO Health
+    let workosRows: any[] = [];
+    let ssoOrgs: PlatformGovernanceOverview["stage32Workos"]["ssoOrgs"] = [];
+    try {
+      workosRows = await controlDb
+        .select()
+        .from(workosWebhookEvents)
+        .orderBy(desc(workosWebhookEvents.processedAt))
+        .limit(30)
+        .all();
+    } catch { workosRows = []; }
+
+    try {
+      const cfgRows = await controlDb
+        .select({
+          orgId: ssoConfigs.orgId,
+          orgName: organizations.name,
+          provider: ssoConfigs.provider,
+          isActive: ssoConfigs.isActive,
+          enforced: ssoConfigs.enforced,
+          scimEnabled: ssoConfigs.scimEnabled,
+          scimRootGroupId: ssoConfigs.scimRootGroupId,
+        })
+        .from(ssoConfigs)
+        .innerJoin(organizations, eq(organizations.id, ssoConfigs.orgId))
+        .all();
+
+      const domRows = await controlDb.select().from(ssoDomains).all();
+      const domMap = new Map<string, string[]>();
+      for (const d of domRows) {
+        const arr = domMap.get(d.orgId) ?? [];
+        arr.push(`${d.domain}${d.verified ? "" : " (unverified)"}`);
+        domMap.set(d.orgId, arr);
+      }
+      ssoOrgs = cfgRows.map((c) => ({
+        orgId: c.orgId,
+        orgName: c.orgName,
+        provider: c.provider,
+        isActive: Boolean(c.isActive),
+        enforced: Boolean(c.enforced),
+        scimEnabled: Boolean(c.scimEnabled),
+        scimRootGroupId: c.scimRootGroupId ?? null,
+        domains: domMap.get(c.orgId) ?? [],
+      }));
+    } catch { ssoOrgs = []; }
+
+    return {
+      tenantIsolation: {
+        activeTenantDbs: tenantRows.filter((t) => t.status === "active").length,
+        provisioningTenantDbs: tenantRows.filter((t) => t.status === "provisioning").length,
+        archivedTenantDbs: tenantRows.filter((t) => t.status === "archived" || t.status === "suspended").length,
+        warmPoolCount: warmCount,
+        shardWorkers: shardRows.map((s) => ({
+          shardWorkerId: s.shardWorkerId,
+          serviceBinding: s.serviceBinding,
+          activeBindingsCount: Number(s.activeBindingsCount ?? 0),
+          status: s.status,
+        })),
+        recentTenants: tenantRows.slice(0, 10).map((t) => ({
+          tenantId: t.tenantId,
+          databaseName: t.databaseName,
+          shardWorkerId: t.shardWorkerId,
+          status: t.status,
+          sizeBytes: Number(t.sizeBytes ?? 0),
+          schemaVersion: Number(t.schemaVersion ?? 1),
+        })),
+      },
+      retrievalAndGovernance: {
+        defaultRecallMode: "fast",
+        deepModeRequiresEnterpriseOrPriorityAi: true,
+        deepModeAllowedSampleEnterprise: isDeepModeAllowed("enterprise"),
+        deepModeAllowedSampleBusiness: isDeepModeAllowed("business"),
+        last7dTokensConsumed: last7dTokens,
+        last7dRecalls,
+        quarantinedDlpCount,
+        pendingRecommendations,
+        pendingJitRequests,
+        merkleSnapshotCount,
+      },
+      mcpAuth: {
+        oauthProtectedResourcePath: "/.well-known/oauth-protected-resource",
+        oauthClientCount,
+        activeOAuthAccessTokens,
+        activeOAuthRefreshTokens,
+        recentOAuthTokens,
+        ciServiceTokens,
+      },
+      stage31WipeLogs,
+      stage32Workos: {
+        recentEvents: workosRows.map((e) => ({
+          id: e.id,
+          eventType: e.eventType,
+          workosOrgId: e.workosOrgId ?? null,
+          eventUpdatedAt: e.eventUpdatedAt ?? null,
+          processedAt: Number(e.processedAt),
+        })),
+        totalEvents: workosRows.length,
+        ssoOrgs,
+      },
+    };
+  },
+);
+
+export const revokeOAuthTokenAdmin = createServerFn({ method: "POST" })
+  .inputValidator((data: { tokenId: string }) => {
+    if (!data?.tokenId || typeof data.tokenId !== "string") throw new Error("tokenId is required");
+    return { tokenId: data.tokenId };
+  })
+  .handler(async ({ data, context }) => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    await requireAdmin(env);
+    const controlDb = getControlDb(env);
+    await controlDb.delete(oauthAccessTokensV2).where(eq(oauthAccessTokensV2.id, data.tokenId)).run();
+    return { revoked: true };
+  });
+
+export const revokeApiTokenAdmin = createServerFn({ method: "POST" })
+  .inputValidator((data: { tokenId: string }) => {
+    if (!data?.tokenId || typeof data.tokenId !== "string") throw new Error("tokenId is required");
+    return { tokenId: data.tokenId };
+  })
+  .handler(async ({ data, context }) => {
+    const { env } = (context as unknown as CFContext).cloudflare;
+    await requireAdmin(env);
+    const controlDb = getControlDb(env);
+    await controlDb.delete(apiTokens).where(eq(apiTokens.id, data.tokenId)).run();
+    return { revoked: true };
   });
 
 export const Route = createFileRoute("/admin")({

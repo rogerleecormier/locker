@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "locker": {
+      "type": "http",
+      "url": "https://locker.rcormier.dev/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${LOCKER_API_TOKEN}"
+      }
+    }
+  }
+}

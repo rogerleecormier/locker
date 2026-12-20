@@ -379,7 +379,7 @@ export function VaultHealthTab({
       {/* Header row */}
       <div className="flex items-start justify-between gap-4">
         <HealthScore conflicts={vaultConflicts} quarantinedCount={quarantinedMemories.length} />
-        <PaywallGate feature="usageAnalytics" currentPlan={userPlan} requiredPlan="business" compact>
+        <PaywallGate feature="usageAnalytics" currentPlan={userPlan} requiredPlan="team" compact>
           <button
             onClick={onRunHealthCheck}
             disabled={isHealthLoading}

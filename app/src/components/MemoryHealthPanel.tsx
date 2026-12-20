@@ -923,7 +923,7 @@ function HealthCheckContent({ projectKey, userPlan, onDefer, deferredClusterLabe
 
 export function MemoryHealthPanel({ projectKey, userPlan, onDefer, deferredClusterLabels, onDeferStale, deferredStaleIds, onTouchMemory }: Props) {
   return (
-    <PaywallGate feature="usageAnalytics" currentPlan={userPlan} requiredPlan="business">
+    <PaywallGate feature="usageAnalytics" currentPlan={userPlan} requiredPlan="team">
       <HealthCheckContent
         projectKey={projectKey}
         userPlan={userPlan}

@@ -27,6 +27,8 @@ const c = {
 
 const TEST_FILES = [
   resolve(__dirname, 'auth.test.mjs'),
+  resolve(__dirname, 'init.test.mjs'),
+  resolve(__dirname, 'audit.test.mjs'),
   resolve(__dirname, 'sync.test.mjs'),
   resolve(__dirname, 'status.test.mjs'),
 ];

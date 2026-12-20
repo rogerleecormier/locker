@@ -149,7 +149,7 @@ export const getUserWorkspaces = createServerFn({ method: "GET" }).handler(
     const db = getDb(env);
 
     const { planId } = await getUserEffectivePlan(db, user.id);
-    const canAccessSharedWorkspaces = planId !== "free";
+    const canAccessSharedWorkspaces = planId !== "sandbox";
 
     const workspaces: WorkspaceItem[] = [
       { key: "personal", label: "Personal Locker", type: "personal" }

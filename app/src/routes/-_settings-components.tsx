@@ -368,9 +368,9 @@ export function NewTokenModal({ onClose, onCreate }: {
         {!token ? (
           <>
             <DialogHeader>
-              <DialogTitle>New API Token</DialogTitle>
+              <DialogTitle>New CI/Service Token</DialogTitle>
               <DialogDescription>
-                Tokens authenticate MCP requests. Restrict which tools each token can call.
+                Static bitmask-scoped Bearer tokens for non-interactive CI/CD runners and service automation (e.g. GitHub Actions PR Policy Gatekeeper). Interactive AI clients should connect via OAuth 2.1.
               </DialogDescription>
             </DialogHeader>
 
@@ -400,7 +400,7 @@ export function NewTokenModal({ onClose, onCreate }: {
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={tokenType === "agent" ? "e.g. Deploy Pipeline Bot" : "e.g. Claude Desktop"}
+                  placeholder={tokenType === "agent" ? "e.g. GitHub Actions Gatekeeper" : "e.g. CI Pipeline Runner"}
                   autoFocus
                 />
               </div>
@@ -557,7 +557,7 @@ export function NewTokenModal({ onClose, onCreate }: {
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-accent flex-shrink-0"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 <span className="text-[11px] font-bold text-accent uppercase tracking-wider">Shown once only • Expiring in {Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, "0")}</span>
               </div>
-              <DialogTitle>API Token Created</DialogTitle>
+              <DialogTitle>CI/Service Token Created</DialogTitle>
               <DialogDescription>
                 Copy and save this token immediately — it will not be shown again.
               </DialogDescription>
@@ -691,14 +691,14 @@ export function ApiTokensSection() {
       <div className="bg-surface border border-border rounded-2xl p-5 flex flex-col gap-4 shadow-xs">
         <div className="flex items-center justify-between gap-4 select-none">
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-bold text-text">API Tokens</h2>
+            <h2 className="text-base font-bold text-text">CI/Service Tokens</h2>
             <Badge variant="secondary" className="normal-case font-semibold tracking-normal">{tokens.length}</Badge>
           </div>
           <Button onClick={() => setShowModal(true)} className="h-8 text-xs font-bold px-3">
-            + New Token
+            + New CI/Service Token
           </Button>
         </div>
-        <p className="text-xs text-text-muted -mt-1 leading-relaxed">Authenticate MCP calls from AI clients using Bearer tokens.</p>
+        <p className="text-xs text-text-muted -mt-1 leading-relaxed">Static bitmask-scoped Bearer tokens strictly for non-interactive CI/CD runners (e.g. GitHub Actions PR Policy Gatekeeper). Interactive AI clients use OAuth 2.1.</p>
 
         <div className="flex items-start gap-2.5 bg-accent/5 border border-accent/20 rounded-xl p-3.5 text-xs text-text-muted leading-relaxed select-none">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0 mt-0.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -710,7 +710,7 @@ export function ApiTokensSection() {
         ) : tokens.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-8 text-text-muted text-xs border border-dashed border-border rounded-xl select-none">
             <LockerPadlock size={32} />
-            <p className="margin-0 font-medium">No API tokens yet. Create one to connect your AI clients.</p>
+            <p className="margin-0 font-medium">No CI/Service tokens yet. Create one for non-interactive CI/CD runners.</p>
           </div>
         ) : (
           <div className="flex flex-col gap-3 mt-1">

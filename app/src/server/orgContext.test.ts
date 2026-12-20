@@ -42,6 +42,7 @@ function makeMemory(overrides: Partial<Memory> = {}): Memory {
     isLocked: false,
     authorityType: "contributed",
     lastAccessedAt: null,
+    accessCount: 0,
     isQuarantined: false,
     sourceType: null,
     blind_index_hash: null,

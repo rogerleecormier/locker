@@ -6,9 +6,10 @@ export default function Overview({ setActiveSection }: SectionProps) {
     <div>
       <h2 style={{ fontSize: 26, fontWeight: 800, color: "var(--text)", marginBottom: 8, letterSpacing: "-0.02em" }}>System Overview</h2>
       <p style={{ color: "var(--text-muted)", fontSize: 14, lineHeight: 1.6, marginBottom: 24 }}>
-        Locker is a secure, long-term personal and team memory vault built for artificial intelligence workflows.
-        It provides a standardized, encrypted location for AI clients to store and retrieve technical context,
-        coding rules, team preferences, and project specifications.
+        Locker is a governed B2B AI engineering context control plane. It provides isolated,
+        AES-256-GCM encrypted Client and Team Vaults for AI coding clients to store and retrieve
+        architectural rules, security policies, and project specifications—without bloating
+        static markdown files.
       </p>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16, marginBottom: 32 }}>
@@ -21,8 +22,8 @@ export default function Overview({ setActiveSection }: SectionProps) {
             <ul style={{ margin: 0, paddingLeft: 16 }}>
               <li style={{ marginBottom: 6 }}><strong>RRF Fusion:</strong> Merges semantic (bge-m3), keyword overlap, and recency decay (half-life ≈ 139 days) via Reciprocal Rank Fusion (k=60).</li>
               <li style={{ marginBottom: 6 }}><strong>Graph Expansion:</strong> Workers AI extracts entities and edges at write time, retrieving related items automatically.</li>
-              <li style={{ marginBottom: 6 }}><strong>Llama Reranking:</strong> Decrypts top 20 candidates and reranks via Llama-3.3-70B for maximum relevance.</li>
-              <li><strong>Prompt Synthesis:</strong> Set <code>optimize: true</code> to synthesize matched context into a compact system-prompt list.</li>
+              <li style={{ marginBottom: 6 }}><strong>Fast Default Recall:</strong> <code>mode: "fast"</code> (default) merges semantic (<code>bge-m3</code>), FTS5 keyword search, GraphRAG entity expansion, and recency decay via RRF (k=60) with deterministic deduplication and zero LLM calls.</li>
+              <li><strong>Deep Mode (Gated):</strong> Passing <code>mode: "deep"</code> (Enterprise / <code>priorityAI</code>) adds cross-encoder reranking and LLM synthesis when <code>optimize: true</code> is set.</li>
             </ul>
           </div>
         </div>
@@ -65,8 +66,8 @@ export default function Overview({ setActiveSection }: SectionProps) {
           },
           {
             icon: "💾",
-            title: "Multi-Agent Rule Compilation",
-            body: "Translate stored technical guidelines into formatted instructions for specific AI developer agents. Download CLAUDE.md, .cursorrules, copilot-instructions.md, GEMINI.md, AGENTS.md, and .agents/rules/rules.md from the UI. Synchronize files automatically inside local project directories via MCP or the locker-sync CLI.",
+            title: "Anti-Bloat CLI & 3-Minute Repo Health Audit",
+            body: "Run npx locker-sync init to replace bloated rule files with a lean (<1 KB) AGENTS.md pointer, .mcp.json, .agents/mcp_config.json, and a PR Gatekeeper workflow—or run npx locker-sync audit to scan for token bloat, secrets, and conflicting rules. Legacy --format flags remain supported.",
             links: [{ label: "Rules Exporting & Sync Guide →", id: "export-rules" }],
           },
           {
@@ -141,8 +142,8 @@ export default function Overview({ setActiveSection }: SectionProps) {
             <ul style={{ margin: 0, paddingLeft: 16 }}>
               <li style={{ marginBottom: 6 }}><strong>Semantic Vectors:</strong> Vectorizes facts via <code>@cf/baai/bge-m3</code> embeddings to power similarity-based context queries.</li>
               <li style={{ marginBottom: 6 }}><strong>GraphRAG Extraction:</strong> Runs Workers AI ephemerally on write to extract entity nodes and semantic relationship edges.</li>
-              <li style={{ marginBottom: 6 }}><strong>Llama Reranking:</strong> Reranks top candidates via a Llama-3.3-70B cross-encoder in the retrieval path.</li>
-              <li style={{ marginBottom: 6 }}><strong>Prompt Synthesis:</strong> Compresses facts into a single dense prompt via Llama-3-8B when <code>optimize: true</code> is passed.</li>
+              <li style={{ marginBottom: 6 }}><strong>Fast vs. Deep Retrieval:</strong> Default <code>recall_context</code> (<code>mode: "fast"</code>) uses zero-LLM deterministic formatting; <code>mode: "deep"</code> (gated to Enterprise / <code>priorityAI</code>) runs cross-encoder reranking and synthesis.</li>
+              <li style={{ marginBottom: 6 }}><strong>Async Queue Workers:</strong> GraphRAG extraction, conflict audits, and Slack summarization run asynchronously in Cloudflare Queues.</li>
               <li style={{ marginBottom: 6 }}><strong>Text Chunking:</strong> Long facts are automatically split into overlapping semantic chunks before vectorization, enabling sub-fact retrieval precision.</li>
               <li><strong>AI Import Ingestion:</strong> Automatically tags, deduplicates, and structures external chatbot console imports via LLM.</li>
             </ul>

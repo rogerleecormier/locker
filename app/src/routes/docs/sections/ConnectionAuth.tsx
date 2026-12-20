@@ -12,8 +12,8 @@ function CopyIcon({ size = 14 }: { size?: number }) {
 export default function ConnectionAuth({ origin, handleCopy }: SectionProps) {
   const steps = [
     { step: "1", text: "Navigate to the Admin page from the top navigation bar." },
-    { step: "2", text: "Under the personal settings sidebar, click API Tokens." },
-    { step: "3", text: "Click the Generate Token button and select a token type: Human Token (for interactive clients like Claude Desktop) or Agent Token (for autonomous agents and CI/CD pipelines)." },
+    { step: "2", text: "Under the personal settings sidebar, click CI/Service Tokens." },
+    { step: "3", text: "Click + New CI/Service Token for non-interactive CI/CD runners and automation (interactive AI clients like Claude should connect via OAuth 2.1)." },
   ];
 
   return (
@@ -49,7 +49,7 @@ export default function ConnectionAuth({ origin, handleCopy }: SectionProps) {
         </div>
       </div>
 
-      <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", marginBottom: 16 }}>Obtaining an API Token</h3>
+      <h3 style={{ fontSize: 16, fontWeight: 700, color: "var(--text)", marginBottom: 16 }}>Obtaining a CI/Service Token</h3>
       <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 24 }}>
         {steps.map((s) => (
           <div key={s.step} style={{ display: "flex", gap: 14, alignItems: "flex-start", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 10, padding: 14 }}>
