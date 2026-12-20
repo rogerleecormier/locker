@@ -20,7 +20,7 @@ import { isEncrypted, getOrCreateVaultKey, decryptEphemeral, type EphemeralPlain
 import { expandByEntityIds } from "~/server/graphRag";
 import { requireSession } from "~/server/session";
 import { verifyVaultAccess, checkQuota, logTokenUsage, logAudit, estimateEmbeddingTokens, parseScope } from "~/server/enterprise";
-import { getUserEffectivePlan, PlanGateError } from "~/server/planGate";
+import { getUserEffectivePlan, getOrgAuditRetentionDays, PlanGateError } from "~/server/planGate";
 import {
   isDeepModeAllowed,
   deduplicateMemoriesDeterministically,
@@ -833,11 +833,20 @@ export const getOrgAuditLogs = createServerFn({ method: "POST" })
     const dateFrom = data.dateFrom ?? (data.startDate ? new Date(data.startDate + "T00:00:00Z").getTime() : undefined);
     const dateTo = data.dateTo ?? (data.endDate ? new Date(data.endDate + "T23:59:59Z").getTime() : undefined);
 
+    const retentionDays = await getOrgAuditRetentionDays(db, orgId, env);
+    const retentionCutoff = Number.isFinite(retentionDays)
+      ? Date.now() - retentionDays * 24 * 60 * 60 * 1000
+      : undefined;
+    const effectiveFrom =
+      retentionCutoff !== undefined
+        ? Math.max(dateFrom ?? 0, retentionCutoff)
+        : dateFrom;
+
     const conditions: ReturnType<typeof eq>[] = [eq(auditLogs.orgId, orgId)];
     if (data.memoryId) conditions.push(eq(auditLogs.memoryId, data.memoryId));
     if (data.action) conditions.push(eq(auditLogs.action, data.action));
     if (data.userId) conditions.push(eq(auditLogs.userId, data.userId));
-    if (dateFrom) conditions.push(sql`${auditLogs.timestamp} >= ${dateFrom}` as any);
+    if (effectiveFrom) conditions.push(sql`${auditLogs.timestamp} >= ${effectiveFrom}` as any);
     if (dateTo) conditions.push(sql`${auditLogs.timestamp} <= ${dateTo}` as any);
     if (data.search) conditions.push(or(like(auditLogs.action, `%${data.search}%`), like(auditLogs.metadata, `%${data.search}%`), like(auditLogs.userAgent, `%${data.search}%`)) as any);
     if (parsedCursor) conditions.push(keysetDescPredicate(auditLogs.timestamp, auditLogs.id, parsedCursor) as any);

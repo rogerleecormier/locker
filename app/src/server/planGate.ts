@@ -126,12 +126,54 @@ export async function getUserEffectivePlan(
   return { planId: best, orgId: bestOrgId };
 }
 
+export class FeatureDisabledError extends Error {
+  constructor(
+    public feature: keyof PlanFeatures,
+    public settingKey: string
+  ) {
+    super(
+      `Feature '${feature}' is currently disabled by site administrator (setting: ${settingKey}).`
+    );
+    this.name = "FeatureDisabledError";
+  }
+}
+
+export const FEATURE_SYSTEM_SETTING_KEY: Partial<Record<keyof PlanFeatures, string>> = {
+  deepRecall70B: "enable_deep_recall_70b",
+  prGatekeeper: "enable_pr_gatekeeper",
+  vaultOffboarding: "enable_vault_offboarding",
+  wipeCertificates: "enable_vault_offboarding",
+  enterpriseSSO: "enable_enterprise_sso",
+  scimProvisioning: "enable_enterprise_sso",
+  cascadeInvalidation: "enable_cascade_invalidation",
+};
+
+/**
+ * Checks whether a feature is globally enabled in `system_settings`.
+ * Defaults to true if the setting row is absent.
+ */
+export async function isFeatureGloballyEnabled(
+  db: any,
+  feature: keyof PlanFeatures
+): Promise<boolean> {
+  const settingKey = FEATURE_SYSTEM_SETTING_KEY[feature];
+  if (!settingKey) return true;
+  const rows = await db
+    .select({ value: systemSettings.value })
+    .from(systemSettings)
+    .where(eq(systemSettings.key, settingKey))
+    .limit(1)
+    .all();
+  return rows[0]?.value !== "false";
+}
+
 // ── Sitewide plan enforcement ─────────────────────────────────────────────────
 async function enforceGlobalPlanRestrictions(
   db: any,
   planId: PlanId,
   orgId: string | null,
-  env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
+  env?: { ENTERPRISE_BYOC_LICENSE?: string | null },
+  feature?: keyof PlanFeatures
 ): Promise<{ planId: PlanId; orgId: string | null }> {
   if (isEnterpriseByocLicensed(env)) {
     return { planId: "enterprise", orgId };
@@ -142,6 +184,13 @@ async function enforceGlobalPlanRestrictions(
     .from(systemSettings)
     .all();
   const map = new Map((settingRows as any[]).map((r: any) => [r.key, r.value]));
+
+  if (feature) {
+    const settingKey = FEATURE_SYSTEM_SETTING_KEY[feature];
+    if (settingKey && map.get(settingKey) === "false") {
+      throw new FeatureDisabledError(feature, settingKey);
+    }
+  }
 
   const enableBusiness = map.get("enable_business_plans") !== "false";
   const enableEnterprise = map.get("enable_enterprise_plans") !== "false";
@@ -164,7 +213,7 @@ export async function requireFeature(
   env?: { ENTERPRISE_BYOC_LICENSE?: string | null }
 ): Promise<{ planId: PlanId; orgId: string | null }> {
   const raw = await getUserEffectivePlan(db, userId, env);
-  const { planId, orgId } = await enforceGlobalPlanRestrictions(db, raw.planId, raw.orgId, env);
+  const { planId, orgId } = await enforceGlobalPlanRestrictions(db, raw.planId, raw.orgId, env, feature);
 
   if (!planHasFeature(planId, feature)) {
     throw new PlanGateError(feature, getRequiredPlanForFeature(feature), planId);
@@ -195,7 +244,7 @@ export async function requireOrgFeature(
     .all();
 
   const rawPlan = resolvePlan(quotaRows[0]?.plan);
-  const { planId } = await enforceGlobalPlanRestrictions(db, rawPlan, orgId, env);
+  const { planId } = await enforceGlobalPlanRestrictions(db, rawPlan, orgId, env, feature);
 
   if (!planHasFeature(planId, feature)) {
     throw new PlanGateError(feature, getRequiredPlanForFeature(feature), planId);

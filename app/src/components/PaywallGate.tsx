@@ -1,4 +1,4 @@
-import { PLANS, PLAN_ORDER, FEATURE_DESCRIPTIONS, type PlanId, type PlanFeatures, type BillingInterval } from "~/lib/plans";
+import { PLANS, PLAN_ORDER, SELF_SERVE_PLAN_ORDER, FEATURE_DESCRIPTIONS, type PlanId, type PlanFeatures, type BillingInterval } from "~/lib/plans";
 import { LockerPadlock } from "~/components/LockerLogo";
 import { useState, useEffect, useRef } from "react";
 
@@ -589,6 +589,74 @@ export function PlanCard({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+export function PricingTierGrid({
+  onSelectPlan,
+  isLoggedIn = false,
+  getUpgradesEnabled,
+  initialInterval = "monthly",
+}: {
+  onSelectPlan: (planId: PlanId) => void;
+  isLoggedIn?: boolean;
+  getUpgradesEnabled?: (planId: PlanId) => boolean;
+  initialInterval?: BillingInterval;
+}) {
+  const [billingInterval, setBillingInterval] = useState<BillingInterval>(initialInterval);
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "center", marginBottom: 28 }}>
+        <div style={{ display: "inline-flex", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 10, padding: 3, gap: 4 }}>
+          <button
+            type="button"
+            onClick={() => setBillingInterval("monthly")}
+            style={{
+              padding: "6px 14px",
+              borderRadius: 7,
+              fontSize: 12,
+              fontWeight: 600,
+              border: "none",
+              cursor: "pointer",
+              background: billingInterval === "monthly" ? "var(--accent)" : "transparent",
+              color: billingInterval === "monthly" ? "#fff" : "var(--text-muted)",
+            }}
+          >
+            Monthly
+          </button>
+          <button
+            type="button"
+            onClick={() => setBillingInterval("annual")}
+            style={{
+              padding: "6px 14px",
+              borderRadius: 7,
+              fontSize: 12,
+              fontWeight: 600,
+              border: "none",
+              cursor: "pointer",
+              background: billingInterval === "annual" ? "var(--accent)" : "transparent",
+              color: billingInterval === "annual" ? "#fff" : "var(--text-muted)",
+            }}
+          >
+            Annual (Save 17%)
+          </button>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-left">
+        {SELF_SERVE_PLAN_ORDER.map((planId) => (
+          <PlanCard
+            key={planId}
+            plan={PLANS[planId]}
+            billingInterval={billingInterval}
+            isCurrentPlan={false}
+            isLoggedIn={isLoggedIn}
+            onSelect={() => onSelectPlan(planId)}
+            upgradesEnabled={getUpgradesEnabled ? getUpgradesEnabled(planId) : true}
+          />
+        ))}
+      </div>
     </div>
   );
 }

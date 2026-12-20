@@ -14,7 +14,14 @@ import { verifyToken, hashToken, extractTokenPrefix, getOrCreateVaultKey, decryp
 import { getUserOrg, verifyVaultAccess, checkQuota, logTokenUsage, logAudit, estimateEmbeddingTokens, parseScope } from "~/server/enterprise";
 import { verifyTOTP } from "~/server/totp";
 import { PLANS } from "~/lib/plans";
-import { getUserEffectivePlan } from "~/server/planGate";
+import {
+  getUserEffectivePlan,
+  requireFeature,
+  requireOrgFeature,
+  isFeatureGloballyEnabled,
+  PlanGateError,
+  FeatureDisabledError,
+} from "~/server/planGate";
 import { sanitizeMemory } from "~/server/sanitization";
 import { maskSensitiveData, containsSensitiveData } from "~/server/dlp";
 import { extractGraphEntities, persistGraphData, expandByEntityIds } from "~/server/graphRag";
@@ -1701,6 +1708,13 @@ export async function handleMcpRequest(
           `Forbidden: recall_context mode='deep' requires a Scale or Enterprise plan. Current plan: ${effectivePlanId}`,
         );
       }
+      if (!(await isFeatureGloballyEnabled(db, "deepRecall70B"))) {
+        return mcpError(
+          id,
+          -32005,
+          "Forbidden: recall_context mode='deep' (Deep-Recall 70B) is currently disabled by site administrator.",
+        );
+      }
     }
 
     const quotaCheck = await checkQuota(db, claims.userId, claims.tokenId, "recall", orgId);
@@ -3042,6 +3056,11 @@ export async function handleMcpRequest(
     // changed, cascade invalidation to all dependent memories.
     if (category === "rules") {
       try {
+        if (orgId) {
+          await requireOrgFeature(db, orgId, "cascadeInvalidation", env);
+        } else {
+          await requireFeature(db, claims.userId, "cascadeInvalidation", env);
+        }
         const { invalidateMemoryCascade } = await import("~/server/memory/cascade");
         const decryptedOldFact = isEncrypted(existing.fact) ? await decrypt(existing.fact, vaultId === claims.userId ? await getOrCreateVaultKey(env.DB, env.ENCRYPTION_KEY, claims.userId) : await getOrCreateVaultKey(env.DB, env.ENCRYPTION_KEY, vaultId)) : existing.fact;
 
@@ -3080,7 +3099,12 @@ export async function handleMcpRequest(
           }
         }
       } catch (cascadeErr) {
-        console.error("[cascade] Error checking cascade invalidation:", cascadeErr);
+        if (cascadeErr instanceof PlanGateError || cascadeErr instanceof FeatureDisabledError) {
+          // Plan or admin toggle gates cascade invalidation silently on update_memory
+          console.log(`[cascade] Skipped for ${memId}: ${cascadeErr.message}`);
+        } else {
+          console.error("[cascade] Error checking cascade invalidation:", cascadeErr);
+        }
         // Non-fatal: don't block update on cascade failure
       }
     }

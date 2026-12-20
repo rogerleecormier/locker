@@ -6,6 +6,8 @@ import { handleMcpRequest, verifyAdminApproveUrl } from "./routes/-_api.mcp";
 import { createAuth } from "./server/auth";
 import { runSetup } from "./server/setup";
 import { handleMemoryVersionCleanup } from "./scheduled/cleanup-versions";
+import { handleAuditLogCleanup } from "./scheduled/cleanup-audit-logs";
+import { handleByokRequest } from "./routes/api/org/byok";
 import type { CloudflareEnv, ArchiveMessage } from "./types/cloudflare";
 import { drizzle } from "drizzle-orm/d1";
 import { and, asc, eq, type SQL } from "drizzle-orm";
@@ -234,6 +236,11 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
       return handleWorkosWebhook(request, env);
     }
 
+    const byokMatch = url.pathname.match(/^\/api\/org\/([^/]+)\/byok$/);
+    if (byokMatch && (request.method === "GET" || request.method === "POST" || request.method === "DELETE")) {
+      return handleByokRequest(request, env, byokMatch[1]);
+    }
+
 
 
     if (url.pathname.startsWith("/api/auth/")) {
@@ -355,6 +362,11 @@ h2{color:#16a34a}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-
       await handleMemoryVersionCleanup(env, ctx);
     } catch (err) {
       console.error("[scheduled] Memory version cleanup failed:", err);
+    }
+    try {
+      await handleAuditLogCleanup(env, ctx);
+    } catch (err) {
+      console.error("[scheduled] Audit log cleanup failed:", err);
     }
   }
 } satisfies ExportedHandler<CloudflareEnv>;

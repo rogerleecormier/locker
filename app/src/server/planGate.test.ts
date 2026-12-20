@@ -8,6 +8,8 @@ import { describe, it, expect, vi } from "vitest";
 import {
   PlanGateError,
   PlanLimitError,
+  FeatureDisabledError,
+  isFeatureGloballyEnabled,
   getUserEffectivePlan,
   requireFeature,
   requireOrgFeature,
@@ -162,6 +164,20 @@ describe("requireFeature & requireOrgFeature", () => {
       [{ key: "enable_business_plans", value: "false" }],
     ]);
     await expect(requireOrgFeature(db, "org-1", "webhooks")).rejects.toThrow(PlanGateError);
+  });
+
+  it("throws FeatureDisabledError when a granular admin toggle is false", async () => {
+    const db = makeSequentialDb([
+      [{ plan: "scale" }],
+      [{ key: "enable_pr_gatekeeper", value: "false" }],
+    ]);
+    await expect(requireOrgFeature(db, "org-1", "prGatekeeper")).rejects.toThrow(FeatureDisabledError);
+
+    const dbDisabled = makeSequentialDb([[{ value: "false" }]]);
+    expect(await isFeatureGloballyEnabled(dbDisabled, "deepRecall70B")).toBe(false);
+
+    const dbUnset = makeSequentialDb([[]]);
+    expect(await isFeatureGloballyEnabled(dbUnset, "deepRecall70B")).toBe(true);
   });
 });
 

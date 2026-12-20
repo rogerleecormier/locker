@@ -91,7 +91,16 @@ const RemoveUserFromOrgAdminSchema = z.object({
 }).strict();
 
 const UpdateSystemSettingSchema = z.object({
-  key:   z.enum(["enable_signups", "enable_business_plans", "enable_enterprise_plans"]),
+  key: z.enum([
+    "enable_signups",
+    "enable_business_plans",
+    "enable_enterprise_plans",
+    "enable_deep_recall_70b",
+    "enable_pr_gatekeeper",
+    "enable_vault_offboarding",
+    "enable_enterprise_sso",
+    "enable_cascade_invalidation",
+  ]),
   value: z.enum(["true", "false"]),
 }).strict();
 
@@ -890,6 +899,11 @@ export type SystemSettingsData = {
   enableSignups: boolean;
   enableBusinessPlans: boolean;
   enableEnterprisePlans: boolean;
+  enableDeepRecall70b: boolean;
+  enablePrGatekeeper: boolean;
+  enableVaultOffboarding: boolean;
+  enableEnterpriseSso: boolean;
+  enableCascadeInvalidation: boolean;
 };
 
 export const getSystemSettings = createServerFn({ method: "GET" }).handler(
@@ -904,6 +918,11 @@ export const getSystemSettings = createServerFn({ method: "GET" }).handler(
       enableSignups: map.get("enable_signups") === "true",
       enableBusinessPlans: map.get("enable_business_plans") !== "false",
       enableEnterprisePlans: map.get("enable_enterprise_plans") !== "false",
+      enableDeepRecall70b: map.get("enable_deep_recall_70b") !== "false",
+      enablePrGatekeeper: map.get("enable_pr_gatekeeper") !== "false",
+      enableVaultOffboarding: map.get("enable_vault_offboarding") !== "false",
+      enableEnterpriseSso: map.get("enable_enterprise_sso") !== "false",
+      enableCascadeInvalidation: map.get("enable_cascade_invalidation") !== "false",
     };
   }
 );

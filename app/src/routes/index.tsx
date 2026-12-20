@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { LockerPadlock } from "~/components/LockerLogo";
 import { FadeIn } from "~/components/landing/LandingAnimations";
 import { Section, SectionLabel, Step } from "~/components/landing/LandingPrimitives";
@@ -6,6 +6,7 @@ import { HeroStackCreatorMockup, MemoryTemplatesMockup, ReviewQueueMockup, McpCa
 import { PlatformScroller } from "~/components/landing/PlatformScroller";
 import { PlaygroundCard } from "~/components/landing/PlaygroundCard";
 import { FeatureFilter } from "~/components/landing/FeatureFilter";
+import { PricingTierGrid } from "~/components/PaywallGate";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -55,6 +56,7 @@ function CheckItem({ children }: { children: React.ReactNode }) {
 
 // ── Main landing page ─────────────────────────────────────────────────────────
 function LandingPage() {
+  const navigate = useNavigate();
   return (
     <div style={{ overflowX: "hidden" }}>
       <style>{`
@@ -520,112 +522,17 @@ function LandingPage() {
           <h2 style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)", lineHeight: 1.2, marginBottom: 8 }}>
             Transparent SaaS pricing for engineering teams
           </h2>
-          <p style={{ fontSize: 14, color: "var(--text-muted)", marginBottom: 48, maxWidth: 560, margin: "0 auto 48px" }}>
-            Start with a $0 Sandbox vault. Upgrade for multi-client isolation, Cascade Rule Quarantine, Recommendation Queue, PR Policy Gatekeeper, and Merkle Audit Snapshots.
+          <p style={{ fontSize: 14, color: "var(--text-muted)", marginBottom: 32, maxWidth: 560, margin: "0 auto 32px" }}>
+            Start with a $0 Sandbox vault. Upgrade for isolated client vaults, Cascade Rule Quarantine, Recommendation Queue, PR Policy Gatekeeper, and Merkle Audit Snapshots.
           </p>
         </FadeIn>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-10 text-left">
-          {[
-            {
-              name: "Personal",
-              price: "Free",
-              cadence: "Forever",
-              badge: "Sandbox",
-              desc: "Solo evaluation of governed OAuth 2.1 MCP context and locker-sync CLI.",
-              features: [
-                "500 encrypted memories & 2,000 recalls/mo",
-                "AES-256-GCM envelope encryption",
-                "npx locker-sync init & audit CLI (3 tokens)",
-                "Conflict detection & DLP quarantine",
-              ],
-              cta: "Start Free Sandbox",
-              to: "/signup" as const,
-              highlight: false,
-            },
-            {
-              name: "Business",
-              price: "$12",
-              cadence: "per seat / month",
-              badge: "Most Popular",
-              desc: "Multi-client isolation, WorkOS SAML SSO & SCIM, and Cryptographic Vault Offboarding.",
-              features: [
-                "10,000 memories, 50,000 recalls/mo, 50 seats",
-                "WorkOS SAML/OIDC SSO & automated SCIM revocation",
-                "Vault Offboarding & signed Merkle Wipe Certificates",
-                "BYOK encryption, GraphRAG, PR Gatekeeper & audit logs",
-              ],
-              cta: "Get Business",
-              to: "/signup" as const,
-              highlight: true,
-            },
-            {
-              name: "Enterprise",
-              price: "Custom",
-              cadence: "Contact us",
-              badge: "Dedicated",
-              desc: "Unlimited scale, Priority AI deep-mode synthesis, and dedicated support.",
-              features: [
-                "Everything in Business",
-                "Unlimited memories, recalls, seats & teams",
-                "Priority AI & recall_context deep-mode gate",
-                "Dedicated support & custom retention",
-              ],
-              cta: "Contact Sales",
-              to: "/pricing" as const,
-              highlight: false,
-            },
-          ].map((tier) => (
-            <div
-              key={tier.name}
-              style={{
-                background: tier.highlight ? "linear-gradient(160deg, rgba(168,85,247,0.10) 0%, var(--surface) 100%)" : "var(--surface)",
-                border: tier.highlight ? "1px solid var(--accent)" : "1px solid var(--border)",
-                borderRadius: 14,
-                padding: "24px 20px",
-                display: "flex",
-                flexDirection: "column",
-                justifyContent: "space-between",
-              }}
-            >
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
-                  <span style={{ fontSize: 15, fontWeight: 700, color: "var(--text)" }}>{tier.name}</span>
-                  <span style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", padding: "3px 8px", borderRadius: 999, background: tier.highlight ? "var(--accent)" : "var(--accent-dim)", color: tier.highlight ? "#fff" : "var(--accent)" }}>
-                    {tier.badge}
-                  </span>
-                </div>
-                <div style={{ display: "flex", alignItems: "baseline", gap: 6, marginBottom: 10 }}>
-                  <span style={{ fontSize: 32, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--text)" }}>{tier.price}</span>
-                  <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{tier.cadence}</span>
-                </div>
-                <p style={{ fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5, marginBottom: 18 }}>
-                  {tier.desc}
-                </p>
-                <ul style={{ listStyle: "none", padding: 0, margin: "0 0 24px 0", display: "flex", flexDirection: "column", gap: 8 }}>
-                  {tier.features.map((feat) => (
-                    <CheckItem key={feat}>{feat}</CheckItem>
-                  ))}
-                </ul>
-              </div>
-              <Link
-                to={tier.to}
-                style={{
-                  display: "block",
-                  textAlign: "center",
-                  padding: "10px 14px",
-                  borderRadius: 8,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  textDecoration: "none",
-                  background: tier.highlight ? "var(--accent)" : "transparent",
-                  color: tier.highlight ? "#fff" : "var(--text)",
-                  border: tier.highlight ? "1px solid var(--accent)" : "1px solid var(--border)",
-                }}
-              >
-                {tier.cta}
-              </Link>
-            </div>
-          ))}
+        <div className="mb-10">
+          <PricingTierGrid
+            isLoggedIn={false}
+            onSelectPlan={(planId) =>
+              planId === "enterprise" ? navigate({ to: "/pricing" }) : navigate({ to: "/signup" })
+            }
+          />
         </div>
         <FadeIn>
           <Link to="/pricing" style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "10px 22px", background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text-muted)", fontSize: 13, fontWeight: 500, borderRadius: 8, textDecoration: "none", transition: "border-color 0.15s, color 0.15s" }}

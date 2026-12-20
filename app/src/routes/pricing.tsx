@@ -1,7 +1,5 @@
-import { useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { PLANS, SELF_SERVE_PLAN_ORDER, type BillingInterval } from "~/lib/plans";
-import { PlanCard } from "~/components/PaywallGate";
+import { PricingTierGrid } from "~/components/PaywallGate";
 import { useBillingData } from "~/routes/billing";
 
 export const Route = createFileRoute("/pricing")({
@@ -11,7 +9,6 @@ export const Route = createFileRoute("/pricing")({
 function PricingPage() {
   const navigate = useNavigate();
   const { data: billing } = useBillingData();
-  const [billingInterval, setBillingInterval] = useState<BillingInterval>("monthly");
 
   return (
     <div>
@@ -28,101 +25,61 @@ function PricingPage() {
             </span>
           </div>
           <p style={{ color: "var(--text-muted)", fontSize: 13, margin: 0 }}>
-            Start free. Upgrade when your team is ready for shared memory vaults and collaboration tools.
+            Start free in Sandbox. Upgrade for isolated client vaults, AI engineering rule governance, and PR policy enforcement.
           </p>
         </div>
       </div>
     <div style={{ maxWidth: 960, margin: "0 auto", padding: "48px 24px" }}>
-      <div style={{ textAlign: "center", marginBottom: 48 }}>
+      <div style={{ textAlign: "center", marginBottom: 28 }}>
         <h1 style={{ fontSize: 40, fontWeight: 800, letterSpacing: "-0.04em", color: "var(--text)", marginBottom: 12, lineHeight: 1.1 }}>
           Simple, transparent pricing
         </h1>
-        <p style={{ fontSize: 16, color: "var(--text-muted)", maxWidth: 520, margin: "0 auto 20px", lineHeight: 1.7 }}>
+        <p style={{ fontSize: 16, color: "var(--text-muted)", maxWidth: 520, margin: "0 auto", lineHeight: 1.7 }}>
           Predictable per-seat pricing. Start free in Sandbox, scale with isolated client vaults, or deploy self-hosted Enterprise BYOC.
         </p>
-        <div style={{ display: "inline-flex", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 10, padding: 3, gap: 4 }}>
-          <button
-            type="button"
-            onClick={() => setBillingInterval("monthly")}
-            style={{
-              padding: "6px 14px",
-              borderRadius: 7,
-              fontSize: 12,
-              fontWeight: 600,
-              border: "none",
-              cursor: "pointer",
-              background: billingInterval === "monthly" ? "var(--accent)" : "transparent",
-              color: billingInterval === "monthly" ? "#fff" : "var(--text-muted)",
-            }}
-          >
-            Monthly
-          </button>
-          <button
-            type="button"
-            onClick={() => setBillingInterval("annual")}
-            style={{
-              padding: "6px 14px",
-              borderRadius: 7,
-              fontSize: 12,
-              fontWeight: 600,
-              border: "none",
-              cursor: "pointer",
-              background: billingInterval === "annual" ? "var(--accent)" : "transparent",
-              color: billingInterval === "annual" ? "#fff" : "var(--text-muted)",
-            }}
-          >
-            Annual (Save 17%)
-          </button>
-        </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16, marginBottom: 48 }}>
-        {SELF_SERVE_PLAN_ORDER.map((planId) => (
-          <PlanCard
-            key={planId}
-            plan={PLANS[planId]}
-            billingInterval={billingInterval}
-            isCurrentPlan={false}
-            isLoggedIn={false}
-            onSelect={() => planId === "sandbox" ? navigate({ to: "/signup" }) : navigate({ to: "/billing" })}
-            upgradesEnabled={planId === "enterprise" ? !!billing?.enableEnterprisePlans : !!billing?.enableBusinessPlans}
-          />
-        ))}
+      <div style={{ marginBottom: 48 }}>
+        <PricingTierGrid
+          isLoggedIn={false}
+          onSelectPlan={(planId) =>
+            planId === "sandbox" ? navigate({ to: "/signup" }) : navigate({ to: "/billing" })
+          }
+          getUpgradesEnabled={(planId) =>
+            planId === "enterprise" ? !!billing?.enableEnterprisePlans : !!billing?.enableBusinessPlans
+          }
+        />
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {[
           {
-            q: "What counts as a recall?",
-            a: "Every call to the recall_context MCP tool from any AI client counts as one recall. Semantic search is efficient – most sessions use fewer than 20 recalls.",
+            q: "How does per-seat pricing and annual billing work?",
+            a: "Sandbox is $0 forever for up to 2 seats and 1 vault. Team / Agency Core is $29/seat/month ($24/seat/month billed annually — Save 17%). Scale / Compliance is $59/seat/month ($49/seat/month billed annually — Save 17%). Enterprise BYOC uses custom licensing.",
           },
           {
-            q: "What are embedding tokens?",
-            a: "Embedding tokens are used for semantic search on your memories. They're consumed when you recall or commit memories (roughly 1 token per 4 characters). Your plan includes a monthly budget: Personal gets 100k, Business gets 1M, Enterprise gets unlimited.",
+            q: "How do Isolated Client Vaults and D1-per-tenant separation work?",
+            a: "Team / Agency Core and above support unlimited isolated client vaults. Each client vault is strictly tenant-separated with its own D1 database boundary and unique Data Encryption Key (DEK), ensuring rules, memories, and credentials never bleed across client engagements.",
           },
           {
-            q: "Can I switch plans?",
-            a: "Yes. Downgrading from Business to Personal will disable org/team features but your memories are never deleted. They'll be accessible again if you upgrade.",
+            q: "What are the audit retention windows?",
+            a: "Tamper-evident audit logs are included on every plan with retention scaled to your tier: 7 days on Sandbox, 90 days on Team / Agency Core, 365 days on Scale / Compliance, and custom or unlimited retention on Enterprise BYOC.",
           },
           {
-            q: "What happens at the memory limit?",
-            a: "New commits via MCP or the UI will be rejected with a clear error message. You can delete old memories to free up space or upgrade your plan.",
+            q: "How do PR Policy Gatekeeper and Cascade Rule Quarantine work?",
+            a: "Available on Team / Agency Core and above. PR Policy Gatekeeper enforces your vault's architectural rules inside CI/CD pull requests before code merges. Cascade Rule Quarantine automatically flags and invalidates downstream dependent memories whenever an upstream rule changes.",
           },
           {
-            q: "Is my data encrypted on all plans?",
-            a: "Yes. AES-256-GCM encryption at rest is standard on all plans, including free. Encryption is non-negotiable.",
+            q: "What is included with WorkOS SAML SSO, SCIM, and Wipe Certificates?",
+            a: "Scale / Compliance and Enterprise BYOC include enforced WorkOS SAML 2.0 SSO, SCIM directory sync with instant MCP token revocation on user offboarding, and structured client vault offboarding with signed Merkle final snapshots and verifiable Cryptographic Wipe Certificates.",
           },
           {
-            q: "Do shared vaults count against personal limits?",
-            a: "No. Organization and team vault memories count against the org's quota, not your personal quota.",
+            q: "How does encryption at rest, BYOK, and Enterprise BYOC work?",
+            a: "Every plan encrypts stored data at rest with AES-256-GCM envelope encryption using per-vault DEKs. Scale / Compliance adds Bring Your Own Key (BYOK) client-side encryption. Enterprise BYOC lets you self-host Locker inside your own Cloudflare account under FSL-1.1 Enterprise licensing.",
           },
           {
-            q: "What is BYOK (Bring Your Own Key)?",
-            a: "BYOK enables true client-side end-to-end encryption. Memories are encrypted in your browser using the Web Crypto API before leaving your device. The server only stores opaque ciphertext and never sees plaintext. Local master key available on Business+; external KMS (AWS KMS, HashiCorp Vault, Cloudflare KMS) requires Enterprise.",
-          },
-          {
-            q: "What is Enterprise SSO?",
-            a: "Enterprise plan supports SAML 2.0 (Okta, Entra ID, PingFederate) and generic OIDC providers. Admins can enforce single sign-on for all org members, eliminating password-based auth. IdP certificates and secrets are encrypted at rest with your org vault key.",
+            q: "What counts as a fast recall vs. gated Deep-Recall (70B)?",
+            a: "Default recall_context calls use the fast-path hybrid pipeline (bge-m3 vector search + FTS5 + RRF + GraphRAG) with zero LLM overhead and are available on all plans. Gated Deep-Recall (70B) adds cross-encoder reranking and 70B LLM synthesis for complex architectural queries and is included on Scale / Compliance and Enterprise BYOC.",
           },
         ].map(({ q, a }) => (
           <div key={q} style={{ padding: "16px 18px", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10 }}>
@@ -133,9 +90,9 @@ function PricingPage() {
       </div>
 
       <div style={{ textAlign: "center", marginTop: 40, padding: "24px", background: "rgba(245,158,11,0.05)", border: "1px solid rgba(245,158,11,0.2)", borderRadius: 12 }}>
-        <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>Need more than Business?</div>
+        <div style={{ fontSize: 16, fontWeight: 600, color: "var(--text)", marginBottom: 8 }}>Need self-hosted Enterprise BYOC?</div>
         <p style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 16 }}>
-          Enterprise plan includes SAML/OIDC single sign-on, Bring Your Own Key (BYOK) end-to-end encryption, unlimited seats, custom contracts, and dedicated support.
+          Enterprise BYOC includes FSL-1.1 self-hosted Cloudflare deployment, custom audit retention, WorkOS SAML/SCIM, BYOK encryption, Cryptographic Wipe Certificates, and dedicated support.
         </p>
         <div style={{ position: "relative", display: "inline-block" }} className="group">
           <a

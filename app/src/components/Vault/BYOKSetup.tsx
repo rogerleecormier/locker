@@ -54,7 +54,7 @@ interface ByokState {
 
 interface BYOKSetupProps {
   orgId: string;
-  plan?: "free" | "business" | "business_comp" | "enterprise";
+  plan?: "sandbox" | "team" | "team_comp" | "scale" | "enterprise" | "free" | "business" | "business_comp";
   currentState?: ByokState;
   onSaved?: (state: ByokState) => void;
 }
@@ -99,8 +99,8 @@ async function validateLocalKey(hexKey: string): Promise<CryptoKey> {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export function BYOKSetup({ orgId, plan = "free", currentState, onSaved }: BYOKSetupProps) {
-  const canUseLocalKey = plan !== "free";
+export function BYOKSetup({ orgId, plan = "sandbox", currentState, onSaved }: BYOKSetupProps) {
+  const canUseLocalKey = plan === "scale" || plan === "enterprise";
   const canUseKms = plan === "enterprise";
 
   if (!canUseLocalKey) {
@@ -109,16 +109,16 @@ export function BYOKSetup({ orgId, plan = "free", currentState, onSaved }: BYOKS
         <div className="space-y-3">
           <h2 className="text-sm font-semibold">End-to-End Encryption (BYOK)</h2>
           <p className="text-xs text-muted-foreground">
-            Upgrade to <strong>Business</strong> plan to configure Bring Your Own Key encryption.
+            Upgrade to <strong>Scale / Compliance</strong> or <strong>Enterprise BYOC</strong> to configure Bring Your Own Key encryption.
             Your memories will be encrypted in the browser using Web Crypto API before transmission to the server.
           </p>
           <div className="rounded-md border border-border bg-muted/30 p-3">
             <p className="text-xs text-muted-foreground">
-              <strong>Free plan:</strong> Server-side AES-256-GCM encryption only (no plaintext on disk).
+              <strong>Sandbox &amp; Team:</strong> Server-side AES-256-GCM envelope encryption (per-vault DEK, no plaintext on disk).
               <br />
-              <strong>Business+:</strong> Client-side BYOK encryption option available.
+              <strong>Scale / Compliance+:</strong> Client-side BYOK encryption option available.
               <br />
-              <strong>Enterprise:</strong> BYOK + external KMS support (AWS KMS, Vault, etc.).
+              <strong>Enterprise BYOC:</strong> BYOK + external KMS support (AWS KMS, Vault, etc.) and FSL-1.1 self-hosting.
             </p>
           </div>
         </div>
